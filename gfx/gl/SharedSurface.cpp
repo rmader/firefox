@@ -34,6 +34,7 @@
 
 #ifdef MOZ_WIDGET_GTK
 #  include "SharedSurfaceDMABUF.h"
+#  include "SharedSurfaceUDMABUF.h"
 #  include "gfxPlatformGtk.h"
 #  include "mozilla/widget/DMABufDevice.h"
 #endif
@@ -119,7 +120,8 @@ UniquePtr<SurfaceFactory> SurfaceFactory::Create(
 #ifdef MOZ_WIDGET_GTK
       if (gl.GetContextType() == GLContextType::EGL &&
           widget::DMABufDevice::IsDMABufWebGLEnabled()) {
-        return SurfaceFactory_DMABUF::Create(gl);
+        return SurfaceFactory_UDMABUF::Create(gl);
+        //return SurfaceFactory_DMABUF::Create(gl);
       }
 #endif
       break;

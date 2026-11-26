@@ -40,6 +40,7 @@
 
 #ifdef MOZ_WIDGET_GTK
 #  include "mozilla/layers/DMABUFTextureHostOGL.h"
+#  include "mozilla/layers/UDMABUFTextureHostOGL.h"
 #endif
 
 using namespace mozilla::gl;
@@ -118,7 +119,7 @@ already_AddRefed<TextureHost> CreateTextureHostOGL(
 #ifdef MOZ_WIDGET_GTK
     case SurfaceDescriptor::TSurfaceDescriptorDMABuf: {
       const SurfaceDescriptorDMABuf& desc = aDesc.get_SurfaceDescriptorDMABuf();
-      result = new DMABUFTextureHostOGL(aFlags, desc);
+      result = new UDMABUFTextureHostOGL(aFlags, desc);
       if (!result->IsValid()) {
         gfxCriticalError() << "DMABuf surface import failed!";
         result = nullptr;

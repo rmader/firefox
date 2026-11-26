@@ -9,13 +9,16 @@
 #include "mozilla/gfx/Logging.h"
 #include "mozilla/widget/DMABufSurface.h"
 #include "mozilla/widget/SHMBufSurface.h"
+#include "mozilla/widget/UdmabufSurface.h"
 
 namespace mozilla::wr {
 
 // Derived from
 RenderLinuxTextureHost::RenderLinuxTextureHost(BufferSurface* aSurface)
     : mSurface(aSurface) {
-  if (!aSurface->GetAsDMABufSurface()) {
+  MOZ_ASSERT(!aSurface->GetAsDMABufSurface());
+
+  if (!aSurface->GetAsDMABufSurface() && !aSurface->GetAsUdmabufSurface()) {
     NS_WARNING("Direct import is used for DMABufSurfaces only!");
     mSurface = nullptr;
   }
@@ -25,7 +28,8 @@ RenderLinuxTextureHost::RenderLinuxTextureHost(BufferSurface* aSurface)
 RenderLinuxTextureHost::RenderLinuxTextureHost(
     uint8_t* aBuffer, const layers::BufferDescriptor& aDescriptor) {
   MOZ_COUNT_CTOR_INHERITED(RenderLinuxTextureHost, RenderTextureHost);
-  mSurface = SHMBufSurface::Create(aBuffer, aDescriptor);
+  //mSurface = SHMBufSurface::Create(aBuffer, aDescriptor);
+  mSurface = UdmabufSurface::Create(aBuffer, aDescriptor);
 }
 
 RenderLinuxTextureHost::~RenderLinuxTextureHost() {
@@ -116,6 +120,12 @@ bool RenderLinuxTextureHost::MapPlane(RenderCompositor* aCompositor,
   if (auto* shm = mSurface->GetAsSHMBufSurface()) {
     aPlaneInfo.mData =
         shm->MapPlane(aChannelIndex, aPlaneInfo.mStride, aPlaneInfo.mSize);
+    return !!aPlaneInfo.mData;
+  }
+
+  if (auto* udmabuf = mSurface->GetAsUdmabufSurface()) {
+    aPlaneInfo.mData =
+        udmabuf->MapPlane(aChannelIndex, aPlaneInfo.mStride, aPlaneInfo.mSize);
     return !!aPlaneInfo.mData;
   }
 

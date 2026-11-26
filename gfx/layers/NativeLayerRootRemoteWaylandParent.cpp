@@ -8,6 +8,7 @@
 #include "mozilla/gfx/Logging.h"
 #include "mozilla/layers/NativeLayerWayland.h"
 #include "mozilla/widget/DMABufSurface.h"
+#include "mozilla/widget/UdmabufSurface.h"
 #include "mozilla/widget/WaylandBuffer.h"
 #include "xpcpublic.h"
 
@@ -26,6 +27,7 @@ NativeLayerRootRemoteWaylandParent::RecvCommitNativeLayerCommands(
   for (auto& command : aCommands) {
     switch (command.type()) {
       case NativeLayerCommand::TCommandCreateLayer: {
+        fprintf(stderr, "%s CreateLayer\n", __func__);
         auto& createLayer = command.get_CommandCreateLayer();
         HandleCreateLayer(createLayer.ID(), createLayer.Size(),
                           createLayer.Opaque());
@@ -33,6 +35,7 @@ NativeLayerRootRemoteWaylandParent::RecvCommitNativeLayerCommands(
       }
 
       case NativeLayerCommand::TCommandCreateLayerForExternalTexture: {
+        fprintf(stderr, "%s CreateLayerForExternalTexture\n", __func__);
         auto& createLayerForExternalTexture =
             command.get_CommandCreateLayerForExternalTexture();
         HandleCreateLayerForExternalTexture(
@@ -215,6 +218,10 @@ void NativeLayerRootRemoteWaylandParent::HandleChangedSurface(
   if (aDesc) {
     if (RefPtr<DMABufSurface> surface =
             DMABufSurface::CreateDMABufSurface(SurfaceDescriptor(*aDesc))) {
+      surface->GlobalRefRelease();
+      buffer = widget::WaylandBuffer::Create(surface);
+    } else if (RefPtr<UdmabufSurface> surface =
+            UdmabufSurface::CreateUdmabufSurface(SurfaceDescriptor(*aDesc))) {
       surface->GlobalRefRelease();
       buffer = widget::WaylandBuffer::Create(surface);
     } else {

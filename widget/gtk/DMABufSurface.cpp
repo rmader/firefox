@@ -261,6 +261,7 @@ bool DMABufSurface::UseDmaBufGL(GLContext* aGLContext) {
 
   // dma-buf is only used with hardware GL rendering.
   if (gfx::gfxVars::UseSoftwareWebRender()) {
+    MOZ_ASSERT(false);
     gfxCriticalNote << "DMABufSurface::UseDmaBufGL(): refusing dma-buf with "
                        "software rendering.";
     return false;
