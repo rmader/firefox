@@ -146,6 +146,8 @@ static LazyLogModule gDmabufRefLog("DmabufRef");
 #  define LOGDMABUFREF(str, ...)
 #endif /* MOZ_LOGGING */
 
+#define UDMABUF_ALIGNMENT_MASK (256 - 1)
+
 static const std::string FormatEGLError(EGLint err) {
   switch (err) {
     case LOCAL_EGL_NOT_INITIALIZED:
@@ -339,10 +341,21 @@ already_AddRefed<UdmabufSurface> UdmabufSurface::CreateUdmabufSurface(
 
   surf = new UdmabufSurfaceRGBA();
 
-  if (!surf->Create(desc)) {
+  if (!surf->CreateImpl(desc)) {
     return nullptr;
   }
   return surf.forget();
+}
+
+RefPtr<UdmabufSurface> UdmabufSurface::Create(
+    uint8_t* aBuffer, const mozilla::layers::BufferDescriptor& aDescriptor) {
+  RefPtr<UdmabufSurface> surface;
+  if (aDescriptor.type() == layers::BufferDescriptor::TYCbCrDescriptor) {
+    surface = UdmabufSurfaceYUV::Create(aBuffer, aDescriptor);
+  } else {
+    surface = UdmabufSurfaceRGBA::Create(aBuffer, aDescriptor);
+  }
+  return surface;
 }
 
 void UdmabufSurface::FenceSet() {
@@ -521,8 +534,268 @@ bool UdmabufSurface::CloseFileDescriptors() {
 
 already_AddRefed<gfx::DataSourceSurface> UdmabufSurface::GetAsSourceSurface() {
   LOGDMABUF("UdmabufSurface::GetAsSourceSurface UID %d", mUID);
+  MOZ_ASSERT(false);
   return nullptr;
 }
+
+// We should synchronize DMA Buffer object access from CPU to avoid potential
+// cache incoherency and data loss.
+// See
+// https://docs.kernel.org/driver-api/dma-buf.html#cpu-access-to-dma-buffer-objects
+struct dma_buf_sync {
+  uint64_t flags;
+};
+#define DMA_BUF_SYNC_READ (1 << 0)
+#define DMA_BUF_SYNC_WRITE (2 << 0)
+#define DMA_BUF_SYNC_START (0 << 2)
+#define DMA_BUF_SYNC_END (1 << 2)
+#define DMA_BUF_BASE 'b'
+#define DMA_BUF_IOCTL_SYNC _IOW(DMA_BUF_BASE, 0, struct dma_buf_sync)
+
+static void SyncDmaBuf(int aFd, uint64_t aFlags) {
+  struct dma_buf_sync sync = {0};
+
+  sync.flags = aFlags | DMA_BUF_SYNC_READ | DMA_BUF_SYNC_WRITE;
+  while (true) {
+    int ret;
+    ret = ioctl(aFd, DMA_BUF_IOCTL_SYNC, &sync);
+    if (ret == -1 && errno == EINTR) {
+      continue;
+    } else if (ret == -1) {
+      LOGDMABUFS("Failed to synchronize DMA buffer: %s FD %d", strerror(errno),
+                 aFd);
+      break;
+    } else {
+      break;
+    }
+  }
+}
+
+void* UdmabufSurface::MapInternal(uint32_t aX, uint32_t aY, uint32_t aWidth,
+                                 uint32_t aHeight, uint32_t* aStride) {
+  mMappedRegionStride = 0;
+  mMappedRegionData = nullptr;
+  mMappedRegion = mmap(0, mSize, PROT_READ | PROT_WRITE, MAP_SHARED, mDmabufFd->GetHandle(), 0);
+  if (mMappedRegion == MAP_FAILED) {
+    fprintf(stderr, "Surface mapping failed: %s\n", strerror(errno));
+    return nullptr;
+  }
+  if (aStride) {
+    *aStride = mStrides[0];
+  }
+
+  SyncDmaBuf(mDmabufFd->GetHandle(), DMA_BUF_SYNC_START);
+  return mMappedRegion;
+}
+
+uint8_t* UdmabufSurface::MapPlane(uint8_t aPlane, int32_t& aStride,
+                                     gfx::IntSize& aSize) {
+  if (aPlane != 0) {
+    MOZ_ASSERT(false);
+    return nullptr;
+  }
+
+  aSize = GetSize();
+  aStride = mStrides[0];
+  return (uint8_t*)MapInternal(0, 0, mWidth[0], mHeight[0], nullptr);
+}
+
+void UdmabufSurface::Unmap() {
+  if (mMappedRegion) {
+    LOGDMABUF("UdmabufSurface::Unmap() UID %d\n", mUID);
+    SyncDmaBuf(mDmabufFd->GetHandle(), DMA_BUF_SYNC_END);
+    munmap(mMappedRegion, mSize);
+    mMappedRegion = nullptr;
+    mMappedRegionData = nullptr;
+    mMappedRegionStride = 0;
+  }
+}
+
+nsresult UdmabufSurface::BuildSurfaceDescriptorBuffer(
+    SurfaceDescriptorBuffer& aSdBuffer, Image::BuildSdbFlags aFlags,
+    const std::function<MemoryOrShmem(uint32_t)>& aAllocate) {
+  return NS_ERROR_NOT_IMPLEMENTED;
+}
+
+bool UdmabufSurface::ImportSurfaceDescriptor(
+    const SurfaceDescriptorDMABuf& aDesc) {
+  if (aDesc.fourccFormat() == VA_FOURCC_I420) {
+    fprintf(stderr, "%s whooot? <--------\n", __func__);
+  }
+
+  mBufferPlaneCount = aDesc.width().Length();
+  MOZ_RELEASE_ASSERT(mBufferPlaneCount <= BUFFER_SURFACE_PLANES);
+  if (mBufferPlaneCount <= 0 ||
+      aDesc.width().Length() < (uint32_t)mBufferPlaneCount ||
+      aDesc.height().Length() < (uint32_t)mBufferPlaneCount ||
+      aDesc.modifier().Length() < (uint32_t)mBufferPlaneCount ||
+      aDesc.strides().Length() < (uint32_t)mBufferPlaneCount ||
+      aDesc.offsets().Length() < (uint32_t)mBufferPlaneCount) {
+    return false;
+  }
+
+  mFOURCCFormat = aDesc.fourccFormat();
+  mColorSpace = aDesc.yUVColorSpace();
+  mColorRange = aDesc.colorRange();
+  mColorPrimaries = aDesc.colorPrimaries();
+  mTransferFunction = aDesc.transferFunction();
+  mWPChromaLocation = aDesc.chromaLocation();
+  mUID = aDesc.uid();
+  mPID = aDesc.pid();
+  mHDRMetadata = aDesc.hdrMetadata();
+
+  LOGDMABUF("DMABufSurfaceYUV::ImportSurfaceDescriptor() UID %d", mUID);
+
+  mDmabufFd = aDesc.fds()[0];
+  for (int i = 0; i < mBufferPlaneCount; i++) {
+    mWidth[i] = aDesc.width()[i];
+    mHeight[i] = aDesc.height()[i];
+    mStrides[i] = aDesc.strides()[i];
+    mOffsets[i] = aDesc.offsets()[i];
+    LOGDMABUF("    plane %d fd %d size %d x %d", i, mDmabufFd->GetHandle(),
+              mWidth[i], mHeight[i]);
+
+    //TODO: should we pass over the full size? Can we get it from the FD?
+    mSize = mOffsets[i] + mStrides[i] * mHeight[i];
+  }
+
+  if (aDesc.fence().Length() > 0) {
+    mSyncFd = aDesc.fence()[0];
+  }
+
+  if (aDesc.semaphoreFd()) {
+    mSemaphoreFd = aDesc.semaphoreFd();
+    mSemaphoreFdIsSyncFd = aDesc.semaphoreFdIsSyncFd();
+  }
+
+  if (aDesc.refCount().Length() > 0) {
+    GlobalRefCountImport(aDesc.refCount()[0].ClonePlatformHandle().release());
+  }
+
+  return true;
+}
+
+bool UdmabufSurface::CreateTexture(GLContext* aGLContext, int aPlane) {
+  if (mTexture[0]) {
+    MOZ_DIAGNOSTIC_ASSERT(mGL == aGLContext);
+    return true;
+  }
+
+  LOGDMABUF("UdmabufSurface::CreateTexture() UID %d plane %d\n", mUID,
+            aPlane);
+
+  MOZ_DIAGNOSTIC_ASSERT(aGLContext);
+  mGL = aGLContext;
+  auto releaseTextures = MakeScopeExit([&] { ReleaseTextures(); });
+
+  nsTArray<EGLint> attribs;
+  attribs.AppendElement(LOCAL_EGL_WIDTH);
+  attribs.AppendElement(mWidth[0]);
+  attribs.AppendElement(LOCAL_EGL_HEIGHT);
+  attribs.AppendElement(mHeight[0]);
+  attribs.AppendElement(LOCAL_EGL_LINUX_DRM_FOURCC_EXT);
+  attribs.AppendElement(mFOURCCFormat == VA_FOURCC_I420 ? DRM_FORMAT_YUV420 : mFOURCCFormat);
+#define ADD_PLANE_ATTRIBS(plane_idx)                                        \
+  {                                                                         \
+    attribs.AppendElement(LOCAL_EGL_DMA_BUF_PLANE##plane_idx##_FD_EXT);     \
+    attribs.AppendElement(mDmabufFd->GetHandle());              \
+    attribs.AppendElement(LOCAL_EGL_DMA_BUF_PLANE##plane_idx##_OFFSET_EXT); \
+    attribs.AppendElement((int)mOffsets[plane_idx]);                        \
+    attribs.AppendElement(LOCAL_EGL_DMA_BUF_PLANE##plane_idx##_PITCH_EXT);  \
+    attribs.AppendElement((int)mStrides[plane_idx]);                        \
+    attribs.AppendElement(                                                  \
+        LOCAL_EGL_DMA_BUF_PLANE##plane_idx##_MODIFIER_LO_EXT);              \
+    attribs.AppendElement(0);                                  \
+    attribs.AppendElement(                                                  \
+        LOCAL_EGL_DMA_BUF_PLANE##plane_idx##_MODIFIER_HI_EXT);              \
+    attribs.AppendElement(0);                                         \
+  }
+
+  ADD_PLANE_ATTRIBS(0);
+  if (mBufferPlaneCount > 1) ADD_PLANE_ATTRIBS(1);
+  if (mBufferPlaneCount > 2) ADD_PLANE_ATTRIBS(2);
+  if (mBufferPlaneCount > 3) ADD_PLANE_ATTRIBS(3);
+#undef ADD_PLANE_ATTRIBS
+  attribs.AppendElement(LOCAL_EGL_NONE);
+
+  if (!aGLContext->MakeCurrent()) {
+    LOGDMABUF(
+        "UdmabufSurfaceRGBA::CreateTexture(): failed to make GL context "
+        "current");
+    return false;
+  }
+
+  const auto& gle = gl::GLContextEGL::Cast(aGLContext);
+  const auto& egl = gle->mEgl;
+
+  MOZ_ASSERT(mEGLImage[0] == LOCAL_EGL_NO_IMAGE);
+  mEGLImage[0] =
+      egl->fCreateImage(LOCAL_EGL_NO_CONTEXT, LOCAL_EGL_LINUX_DMA_BUF_EXT,
+                        nullptr, attribs.Elements());
+
+  if (mEGLImage[0] == LOCAL_EGL_NO_IMAGE) {
+    LOGDMABUF("  EGLImageKHR creation failed, EGL error %s",
+              FormatEGLError(egl->mLib->fGetError()).c_str());
+    fprintf(stderr, "out2\n");
+    return false;
+  }
+
+  aGLContext->fGenTextures(1, &mTexture[0]);
+  SetTextureFilters(aGLContext, mTexture[0]);
+  const ScopedBindTexture savedTex(aGLContext, mTexture[0]);
+  aGLContext->fEGLImageTargetTexture2D(LOCAL_GL_TEXTURE_2D, mEGLImage[0]);
+
+  releaseTextures.release();
+  return true;
+}
+
+#ifdef MOZ_WAYLAND
+wl_buffer* UdmabufSurface::CreateWlBuffer() {
+  fprintf(stderr, "%s\n", __func__);
+
+  nsWaylandDisplay* waylandDisplay = widget::WaylandDisplayGet();
+  auto* dmabuf = waylandDisplay->GetDmabuf();
+  if (!dmabuf) {
+    fprintf(stderr, "out1\n");
+    gfxCriticalNoteOnce
+        << "UdmabufSurface::CreateWlBuffer(): Missing DMABuf support!";
+    return nullptr;
+  }
+
+  LOGDMABUF(
+      "UdmabufSurface::CreateWlBuffer() UID %d format %s size [%d x %d]",
+      mUID, GetSurfaceTypeName(), GetWidth(), GetHeight());
+
+  struct zwp_linux_buffer_params_v1* params =
+      zwp_linux_dmabuf_v1_create_params(dmabuf);
+
+  for (int i = 0; i < mBufferPlaneCount; i++) {
+    fprintf(stderr, "%s plane %d fd %d off %u str %u\n", __func__, i, mDmabufFd->GetHandle(), mOffsets[i], mStrides[i]);
+    zwp_linux_buffer_params_v1_add(
+        params, mDmabufFd->GetHandle(), i, mOffsets[i], mStrides[i], 0, 0);
+  }
+
+  int32_t format = GetFOURCCFormat();
+  if (VA_FOURCC_I420)
+    format = DRM_FORMAT_YUV420;
+
+  LOGDMABUF(
+      "  zwp_linux_buffer_params_v1_create_immed() [%d x %d], fourcc [%x]",
+      GetWidth(), GetHeight(), format);
+  wl_buffer* buffer = zwp_linux_buffer_params_v1_create_immed(
+      params, GetWidth(), GetHeight(), format, 0);
+  if (!buffer) {
+    LOGDMABUF(
+        "  zwp_linux_buffer_params_v1_create_immed(): failed to create "
+        "wl_buffer!");
+  } else {
+    LOGDMABUF("  created wl_buffer [%p]", buffer);
+  }
+  zwp_linux_buffer_params_v1_destroy(params);
+
+  return buffer;
+}
+#endif
 
 UdmabufSurfaceRGBA::UdmabufSurfaceRGBA()
     : UdmabufSurface(SURFACE_RGBA) {}
@@ -532,10 +805,8 @@ UdmabufSurfaceRGBA::~UdmabufSurfaceRGBA() {
   ReleaseSurface();
 }
 
-#define UDMABUF_ALIGNMENT_MASK (256 - 1)
-
-bool UdmabufSurfaceRGBA::Create(int aWidth, int aHeight,
-                                RefPtr<DRMFormat> aFormat) {
+bool UdmabufSurfaceRGBA::CreateImpl(int aWidth, int aHeight,
+                                    RefPtr<DRMFormat> aFormat) {
   int udmabufDevFd = open("/dev/udmabuf", O_RDONLY | O_CLOEXEC, 0);
   if (udmabufDevFd == -1) {
     fprintf(stderr, "%s no udmabuf\n", __func__);
@@ -547,7 +818,7 @@ bool UdmabufSurfaceRGBA::Create(int aWidth, int aHeight,
     mFOURCCFormat = GBM_FORMAT_ARGB8888;
     aFormat = GetGlobalDMABufFormats()->GetDRMFormat(mFOURCCFormat);
     if (!aFormat) {
-      LOGDMABUF("UdmabufSurfaceRGBA::Create(): Missing drm format 0x%x!",
+      LOGDMABUF("UdmabufSurfaceRGBA::CreateImpl(): Missing drm format 0x%x!",
                 mFOURCCFormat);
       return false;
     }
@@ -557,8 +828,8 @@ bool UdmabufSurfaceRGBA::Create(int aWidth, int aHeight,
 
   mStrides[0] = (aWidth * GetFormatBPP() + UDMABUF_ALIGNMENT_MASK) & ~UDMABUF_ALIGNMENT_MASK;
   size_t size = mStrides[0] * aHeight;
-  size_t pageSizeMask = getpagesize();
-  mSize = (size + getpagesize()) & ~pageSizeMask;
+  size_t pageSizeMask = getpagesize() - 1;
+  mSize = (size + pageSizeMask) & ~pageSizeMask;
   mWidth[0] = aWidth;
   mHeight[0] = aHeight;
   mBufferPlaneCount = 1;
@@ -605,57 +876,31 @@ bool UdmabufSurfaceRGBA::Create(int aWidth, int aHeight,
   return true;
 }
 
-bool UdmabufSurfaceRGBA::ImportSurfaceDescriptor(
-    const SurfaceDescriptor& aDesc) {
-  const SurfaceDescriptorDMABuf& desc = aDesc.get_SurfaceDescriptorDMABuf();
+bool UdmabufSurfaceRGBA::CreateImpl(const SurfaceDescriptor& aDesc) {
+  return ImportSurfaceDescriptor(aDesc);
+}
 
-  MOZ_RELEASE_ASSERT(desc.fds().Length() == 1);
-  if (desc.width().Length() != 1 || desc.height().Length() != 1 ||
-      desc.modifier().Length() != 1 ||
-      desc.strides().Length() != 1 ||
-      desc.offsets().Length() != 1) {
+bool UdmabufSurfaceRGBA::CreateImpl(uint8_t* aBuffer,
+                                    const mozilla::layers::BufferDescriptor& aDescriptor) {
+  auto descriptor = aDescriptor.get_RGBDescriptor();
+
+  const IntSize size = descriptor.size();
+
+  if (!CreateImpl(size.width, size.height)) {
+    fprintf(stderr, "%s can't create buffer\n", __func__);
     return false;
   }
 
-  mFOURCCFormat = desc.fourccFormat();
-  mWidth[0] = desc.width()[0];
-  mHeight[0] = desc.height()[0];
-  mUID = desc.uid();
-  mPID = desc.pid();
-  mHDRMetadata = mozilla::gfx::HDRMetadata();
-  mColorRange = desc.colorRange();
-  mColorPrimaries = desc.colorPrimaries();
-  mTransferFunction = desc.transferFunction();
-
-  LOGDMABUF(
-      "DMABufSurfaceRGBA::ImportSurfaceDescriptor() UID %d size %d x %d\n",
-      mUID, mWidth[0], mHeight[0]);
-
-  mDmabufFd = desc.fds()[0];
-  mStrides[0] = desc.strides()[0];
-  mOffsets[0] = desc.offsets()[0];
-
-  if (desc.fence().Length() > 0) {
-    mSyncFd = desc.fence()[0];
-  }
-
-  if (desc.semaphoreFd()) {
-    mSemaphoreFd = desc.semaphoreFd();
-    mSemaphoreFdIsSyncFd = desc.semaphoreFdIsSyncFd();
-  }
-
-  if (desc.refCount().Length() > 0) {
-    GlobalRefCountImport(desc.refCount()[0].ClonePlatformHandle().release());
-  }
-
-  LOGDMABUF("  imported size %d x %d format %x planes %d", mWidth[0],
-            mHeight[0], mFOURCCFormat, mBufferPlaneCount);
+  //mBuffer = aBuffer;
+  mColorPrimaries = descriptor.colorSpace();
+  mTransferFunction = descriptor.transferFunction();
+  mWidth[0] = size.width;
+  mHeight[0] = size.height;
+  mOffsets[0] = 0;
+  SetFormat(descriptor.format());
+  mStrides[0] = GetWidth() * GetFormatBPP();
 
   return true;
-}
-
-bool UdmabufSurfaceRGBA::Create(const SurfaceDescriptor& aDesc) {
-  return ImportSurfaceDescriptor(aDesc);
 }
 
 bool UdmabufSurfaceRGBA::Serialize(
@@ -699,81 +944,6 @@ bool UdmabufSurfaceRGBA::Serialize(
   return true;
 }
 
-bool UdmabufSurfaceRGBA::CreateTexture(GLContext* aGLContext, int aPlane) {
-  fprintf(stderr, "%s\n", __func__);
-
-  if (mTexture[0]) {
-    MOZ_DIAGNOSTIC_ASSERT(mGL == aGLContext);
-    return true;
-  }
-
-  LOGDMABUF("UdmabufSurfaceRGBA::CreateTexture() UID %d plane %d\n", mUID,
-            aPlane);
-
-  MOZ_DIAGNOSTIC_ASSERT(aGLContext);
-  mGL = aGLContext;
-  auto releaseTextures = MakeScopeExit([&] { ReleaseTextures(); });
-
-  nsTArray<EGLint> attribs;
-  attribs.AppendElement(LOCAL_EGL_WIDTH);
-  attribs.AppendElement(mWidth[0]);
-  attribs.AppendElement(LOCAL_EGL_HEIGHT);
-  attribs.AppendElement(mHeight[0]);
-  attribs.AppendElement(LOCAL_EGL_LINUX_DRM_FOURCC_EXT);
-  attribs.AppendElement(mFOURCCFormat);
-#define ADD_PLANE_ATTRIBS(plane_idx)                                        \
-  {                                                                         \
-    attribs.AppendElement(LOCAL_EGL_DMA_BUF_PLANE##plane_idx##_FD_EXT);     \
-    attribs.AppendElement(mDmabufFd->GetHandle());              \
-    attribs.AppendElement(LOCAL_EGL_DMA_BUF_PLANE##plane_idx##_OFFSET_EXT); \
-    attribs.AppendElement((int)mOffsets[plane_idx]);                        \
-    attribs.AppendElement(LOCAL_EGL_DMA_BUF_PLANE##plane_idx##_PITCH_EXT);  \
-    attribs.AppendElement((int)mStrides[plane_idx]);                        \
-    attribs.AppendElement(                                                  \
-        LOCAL_EGL_DMA_BUF_PLANE##plane_idx##_MODIFIER_LO_EXT);              \
-    attribs.AppendElement(0);                                  \
-    attribs.AppendElement(                                                  \
-        LOCAL_EGL_DMA_BUF_PLANE##plane_idx##_MODIFIER_HI_EXT);              \
-    attribs.AppendElement(0);                                         \
-  }
-
-  ADD_PLANE_ATTRIBS(0);
-  if (mBufferPlaneCount > 1) ADD_PLANE_ATTRIBS(1);
-  if (mBufferPlaneCount > 2) ADD_PLANE_ATTRIBS(2);
-  if (mBufferPlaneCount > 3) ADD_PLANE_ATTRIBS(3);
-#undef ADD_PLANE_ATTRIBS
-  attribs.AppendElement(LOCAL_EGL_NONE);
-
-  if (!aGLContext->MakeCurrent()) {
-    LOGDMABUF(
-        "UdmabufSurfaceRGBA::CreateTexture(): failed to make GL context "
-        "current");
-    return false;
-  }
-
-  const auto& gle = gl::GLContextEGL::Cast(aGLContext);
-  const auto& egl = gle->mEgl;
-
-  MOZ_ASSERT(mEGLImage[0] == LOCAL_EGL_NO_IMAGE);
-  mEGLImage[0] =
-      egl->fCreateImage(LOCAL_EGL_NO_CONTEXT, LOCAL_EGL_LINUX_DMA_BUF_EXT,
-                        nullptr, attribs.Elements());
-
-  if (mEGLImage[0] == LOCAL_EGL_NO_IMAGE) {
-    LOGDMABUF("  EGLImageKHR creation failed, EGL error %s",
-              FormatEGLError(egl->mLib->fGetError()).c_str());
-    return false;
-  }
-
-  aGLContext->fGenTextures(1, &mTexture[0]);
-  SetTextureFilters(aGLContext, mTexture[0]);
-  const ScopedBindTexture savedTex(aGLContext, mTexture[0]);
-  aGLContext->fEGLImageTargetTexture2D(LOCAL_GL_TEXTURE_2D, mEGLImage[0]);
-
-  releaseTextures.release();
-  return true;
-}
-
 void UdmabufSurfaceRGBA::ReleaseSurface() {
   LOGDMABUF("UdmabufSurfaceRGBA::ReleaseSurface() UID %d", mUID);
   //MOZ_ASSERT(!IsMapped(), "We can't release mapped buffer!");
@@ -781,64 +951,6 @@ void UdmabufSurfaceRGBA::ReleaseSurface() {
   if (ReleaseDMABuf()) {
     //LogMemorySubRGBA(GetUID(), GetUsedMemory(mWidth[0], mHeight[0]));
   }
-}
-
-// We should synchronize DMA Buffer object access from CPU to avoid potential
-// cache incoherency and data loss.
-// See
-// https://docs.kernel.org/driver-api/dma-buf.html#cpu-access-to-dma-buffer-objects
-struct dma_buf_sync {
-  uint64_t flags;
-};
-#define DMA_BUF_SYNC_READ (1 << 0)
-#define DMA_BUF_SYNC_WRITE (2 << 0)
-#define DMA_BUF_SYNC_START (0 << 2)
-#define DMA_BUF_SYNC_END (1 << 2)
-#define DMA_BUF_BASE 'b'
-#define DMA_BUF_IOCTL_SYNC _IOW(DMA_BUF_BASE, 0, struct dma_buf_sync)
-
-static void SyncDmaBuf(int aFd, uint64_t aFlags) {
-  struct dma_buf_sync sync = {0};
-
-  sync.flags = aFlags | DMA_BUF_SYNC_READ | DMA_BUF_SYNC_WRITE;
-  while (true) {
-    int ret;
-    ret = ioctl(aFd, DMA_BUF_IOCTL_SYNC, &sync);
-    if (ret == -1 && errno == EINTR) {
-      continue;
-    } else if (ret == -1) {
-      LOGDMABUFS("Failed to synchronize DMA buffer: %s FD %d", strerror(errno),
-                 aFd);
-      break;
-    } else {
-      break;
-    }
-  }
-}
-
-void* UdmabufSurface::MapInternal(uint32_t aX, uint32_t aY, uint32_t aWidth,
-                                 uint32_t aHeight, uint32_t* aStride) {
-  mMappedRegionStride = 0;
-  mMappedRegionData = nullptr;
-  mMappedRegion = mmap(0, mSize, PROT_READ | PROT_WRITE, MAP_SHARED, mDmabufFd->GetHandle(), 0);
-  if (!mMappedRegion) {
-    fprintf(stderr, "Surface mapping failed: %s\n", strerror(errno));
-    return nullptr;
-  }
-  if (aStride) {
-    *aStride = mStrides[0];
-  }
-
-  SyncDmaBuf(mDmabufFd->GetHandle(), DMA_BUF_SYNC_START);
-  return mMappedRegion;
-}
-
-void* UdmabufSurfaceRGBA::Map(uint32_t aX, uint32_t aY, uint32_t aWidth,
-                             uint32_t aHeight, uint32_t* aStride) {
-  fprintf(stderr, "Map1\n");
-  /*return MapInternal(aX, aY, aWidth, aHeight, aStride,
-                     GBM_BO_TRANSFER_READ_WRITE);*/
-  return nullptr;
 }
 
 void* UdmabufSurfaceRGBA::Map(uint32_t* aStride) {
@@ -868,27 +980,252 @@ already_AddRefed<gfx::DrawTarget> UdmabufSurfaceRGBA::Lock() {
   return dt.forget();
 }
 
-void UdmabufSurface::Unmap() {
-  if (mMappedRegion) {
-    LOGDMABUF("UdmabufSurface::Unmap() UID %d\n", mUID);
-    SyncDmaBuf(mDmabufFd->GetHandle(), DMA_BUF_SYNC_END);
-    munmap(mMappedRegion, mSize);
-    mMappedRegion = nullptr;
-    mMappedRegionData = nullptr;
-    mMappedRegionStride = 0;
-  }
-}
-
-nsresult UdmabufSurface::BuildSurfaceDescriptorBuffer(
-    SurfaceDescriptorBuffer& aSdBuffer, Image::BuildSdbFlags aFlags,
-    const std::function<MemoryOrShmem(uint32_t)>& aAllocate) {
-  return NS_ERROR_NOT_IMPLEMENTED;
-}
-
 already_AddRefed<UdmabufSurfaceRGBA> UdmabufSurfaceRGBA::CreateUdmabufSurface(
     int aWidth, int aHeight, RefPtr<mozilla::widget::DRMFormat> aFormat) {
   auto surf = MakeRefPtr<UdmabufSurfaceRGBA>();
-  if (!surf->Create(aWidth, aHeight, aFormat)) {
+  if (!surf->CreateImpl(aWidth, aHeight, aFormat)) {
+    return nullptr;
+  }
+  return surf.forget();
+}
+
+RefPtr<UdmabufSurfaceRGBA> UdmabufSurfaceRGBA::Create(
+      uint8_t* aBuffer, const mozilla::layers::BufferDescriptor& aDescriptor) {
+  auto surf = MakeRefPtr<UdmabufSurfaceRGBA>();
+  if (!surf->CreateImpl(aBuffer, aDescriptor)) {
+    return nullptr;
+  }
+  return surf.forget();
+}
+
+UdmabufSurfaceYUV::UdmabufSurfaceYUV()
+    : UdmabufSurface(SURFACE_RGBA) {}
+
+UdmabufSurfaceYUV::~UdmabufSurfaceYUV() {
+  LOGDMABUF("UdmabufSurfaceYUV::~UdmabufSurfaceYUV() UID %d", mUID);
+  ReleaseSurface();
+}
+
+bool UdmabufSurfaceYUV::CreateImpl(int aWidth, int aHeight,
+                                   RefPtr<DRMFormat> aFormat) {
+  int udmabufDevFd = open("/dev/udmabuf", O_RDONLY | O_CLOEXEC, 0);
+  if (udmabufDevFd == -1) {
+    fprintf(stderr, "%s no udmabuf\n", __func__);
+    return false;
+  }
+
+  if (!aFormat) {
+    fprintf(stderr, "%s no format!\n", __func__);
+    mFOURCCFormat = GBM_FORMAT_ARGB8888;
+    aFormat = GetGlobalDMABufFormats()->GetDRMFormat(mFOURCCFormat);
+    if (!aFormat) {
+      LOGDMABUF("UdmabufSurfaceYUV::CreateImpl(): Missing drm format 0x%x!",
+                mFOURCCFormat);
+      return false;
+    }
+  } else {
+    mFOURCCFormat = aFormat->GetFormat();
+  }
+
+  mStrides[0] = (aWidth * GetFormatBPP() + UDMABUF_ALIGNMENT_MASK) & ~UDMABUF_ALIGNMENT_MASK;
+  size_t size = mStrides[0] * aHeight;
+  size_t pageSizeMask = getpagesize() - 1;
+  mSize = (size + pageSizeMask) & ~pageSizeMask;
+  mWidth[0] = aWidth;
+  mHeight[0] = aHeight;
+  mBufferPlaneCount = 1;
+  mOffsets[0] = 0;
+
+  fprintf(stderr, "%s %dx%d 0x%u size %lu\n", __func__, aWidth, aHeight, mFOURCCFormat, mSize);
+
+//#ifdef HAVE_MEMFD_CREATE
+  int fd = memfd_create ("udmabuf-surface", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+  if (fd < 0) {
+    fprintf(stderr, "%s memfd_create() failed: %s\n", __func__, strerror (errno));
+    return false;
+  }
+//#endif
+
+  if (ftruncate (fd, mSize) < 0) {
+    fprintf(stderr, "%s ftruncate failed: %s\n", __func__, strerror (errno));
+    close (fd);
+    return false;
+  }
+
+  if (fcntl (fd, F_ADD_SEALS, F_SEAL_SHRINK) < 0) {
+    fprintf(stderr, "%s adding seals failed: %s\n", __func__, strerror (errno));
+    close (fd);
+    return false;
+  }
+
+  struct udmabuf_create create;
+  create.memfd = fd;
+  create.flags = UDMABUF_FLAGS_CLOEXEC;
+  create.offset = 0;
+  create.size = mSize;
+
+  int ufd = ioctl(udmabufDevFd, UDMABUF_CREATE, &create);
+  if (ufd < 0) {
+    fprintf(stderr, "%s creating udmabuf failed: %s\n", __func__, strerror (errno));
+    close (fd);
+    return false;
+  }
+  mDmabufFd = new gfx::FileHandleWrapper(UniqueFileHandle(ufd));
+  close (fd);
+
+  close(udmabufDevFd);
+  return true;
+}
+
+bool UdmabufSurfaceYUV::CreateImpl(const SurfaceDescriptor& aDesc) {
+  return ImportSurfaceDescriptor(aDesc);
+}
+
+bool UdmabufSurfaceYUV::CreateImpl(uint8_t* aBuffer,
+                                   const mozilla::layers::BufferDescriptor& aDescriptor) {
+  auto descriptor = aDescriptor.get_YCbCrDescriptor();
+
+  const IntSize ySize = descriptor.display().Size();
+
+  if (!CreateImpl(ySize.width, ySize.height)) {
+    fprintf(stderr, "%s can't create buffer\n", __func__);
+    return false;
+  }
+
+  //mBuffer = aBuffer;
+  mColorSpace = descriptor.yUVColorSpace();
+  mColorPrimaries = ToColorSpace2(descriptor.yUVColorSpace());
+  mColorRange = descriptor.colorRange();
+  mTransferFunction = descriptor.transferFunction();
+  if (descriptor.hdrMetadata()) {
+    mHDRMetadata = descriptor.hdrMetadata().value();
+  }
+  mColorDepth = Some(descriptor.colorDepth());
+  mFOURCCFormat = VA_FOURCC_I420;
+  // Right now we support YUV with separated planes only produced by
+  // SW decoders.
+  mBufferPlaneCount = 3;
+
+  const IntSize cbCrSize = ImageDataSerializer::GetCroppedCbCrSize(descriptor);
+  mWidth[0] = ySize.width;
+  mHeight[0] = ySize.height;
+  mWidth[1] = mWidth[2] = cbCrSize.width;
+  mHeight[1] = mHeight[2] = cbCrSize.height;
+  mStrides[0] = descriptor.yStride();
+  mStrides[1] = mStrides[2] = descriptor.cbCrStride();
+
+  mStrides[0] = (mStrides[0] + UDMABUF_ALIGNMENT_MASK) & ~UDMABUF_ALIGNMENT_MASK;
+  mStrides[1] = mStrides[2] = (mStrides[1] + UDMABUF_ALIGNMENT_MASK) & ~UDMABUF_ALIGNMENT_MASK;
+
+  mOffsets[0] = static_cast<uint8_t*>(
+                    ImageDataSerializer::GetYChannel(aBuffer, descriptor)) -
+                aBuffer;
+  mOffsets[1] = static_cast<uint8_t*>(
+                    ImageDataSerializer::GetCbChannel(aBuffer, descriptor)) -
+                aBuffer;
+  mOffsets[2] = static_cast<uint8_t*>(
+                    ImageDataSerializer::GetCrChannel(aBuffer, descriptor)) -
+                aBuffer;
+
+  mOffsets[0] = (mOffsets[0] + UDMABUF_ALIGNMENT_MASK) & ~UDMABUF_ALIGNMENT_MASK;
+  mOffsets[1] = (mOffsets[1] + UDMABUF_ALIGNMENT_MASK) & ~UDMABUF_ALIGNMENT_MASK;
+  mOffsets[2] = (mOffsets[2] + UDMABUF_ALIGNMENT_MASK) & ~UDMABUF_ALIGNMENT_MASK;
+
+  return true;
+}
+
+bool UdmabufSurfaceYUV::Serialize(
+    mozilla::layers::SurfaceDescriptor& aOutDescriptor) {
+  AutoTArray<uint32_t, BUFFER_SURFACE_PLANES> width;
+  AutoTArray<uint32_t, BUFFER_SURFACE_PLANES> height;
+  AutoTArray<NotNull<RefPtr<gfx::FileHandleWrapper>>, BUFFER_SURFACE_PLANES>
+      fds;
+  AutoTArray<uint32_t, BUFFER_SURFACE_PLANES> strides;
+  AutoTArray<uint32_t, BUFFER_SURFACE_PLANES> offsets;
+  AutoTArray<uintptr_t, BUFFER_SURFACE_PLANES> images;
+  AutoTArray<uint64_t, BUFFER_SURFACE_PLANES> modifiers;
+  AutoTArray<NotNull<RefPtr<gfx::FileHandleWrapper>>, 1> fenceFDs;
+  AutoTArray<ipc::FileDescriptor, 1> refCountFDs;
+
+  LOGDMABUF("UdmabufSurfaceYUV::Serialize() UID %d\n", mUID);
+
+  fds.AppendElement(WrapNotNull(mDmabufFd));
+  for (int i = 0; i < mBufferPlaneCount; i++) {
+    width.AppendElement(mWidth[i]);
+    height.AppendElement(mHeight[i]);
+    strides.AppendElement(mStrides[i]);
+    offsets.AppendElement(mOffsets[i]);
+    modifiers.AppendElement(0);
+  }
+
+  if (mSyncFd) {
+    fenceFDs.AppendElement(WrapNotNull(mSyncFd));
+  }
+
+  if (mGlobalRefCountFd) {
+    refCountFDs.AppendElement(ipc::FileDescriptor(GlobalRefCountExport()));
+  }
+
+  // GCC needs it (Bug 1959653).
+  AutoTArray<uint32_t, 1> tmp;
+  aOutDescriptor = SurfaceDescriptorDMABuf(
+      GetSurfaceType(), mFOURCCFormat, modifiers, 0, fds, width,
+      height, width, height, tmp, strides, offsets, GetYUVColorSpace(),
+      mColorRange, mColorPrimaries, mTransferFunction, 0, fenceFDs, mUID,
+      mCanRecycle ? getpid() : 0, refCountFDs,
+      /* semaphoreFd */ nullptr, /* semaphoreFdIsSyncFd */ false, mHDRMetadata);
+  return true;
+}
+
+void UdmabufSurfaceYUV::ReleaseSurface() {
+  LOGDMABUF("UdmabufSurfaceYUV::ReleaseSurface() UID %d", mUID);
+  //MOZ_ASSERT(!IsMapped(), "We can't release mapped buffer!");
+  ReleaseTextures();
+  if (ReleaseDMABuf()) {
+    //LogMemorySubRGBA(GetUID(), GetUsedMemory(mWidth[0], mHeight[0]));
+  }
+}
+
+void* UdmabufSurfaceYUV::Map(uint32_t* aStride) {
+  return MapInternal(0, 0, mWidth[0], mHeight[0], aStride);
+}
+
+already_AddRefed<gfx::DrawTarget> UdmabufSurfaceYUV::Lock() {
+  LOGDMABUF("UdmabufSurfaceYUV::Lock() UID %d", mUID);
+  uint32_t stride = 0;
+  void* data = Map(&stride);
+  if (!data) {
+    return nullptr;
+  }
+  RefPtr<gfx::DrawTarget> dt = gfx::Factory::CreateDrawTargetForData(
+      gfx::BackendType::SKIA, static_cast<unsigned char*>(data), GetSize(),
+      stride, GetFormat());
+  if (!dt) {
+    Unmap();
+    return nullptr;
+  }
+  static gfx::UserDataKey sUnmapKey;
+  dt->AddUserData(&sUnmapKey, do_AddRef(this).take(), [](void* aSurface) {
+    RefPtr<UdmabufSurfaceYUV> surface =
+        dont_AddRef(static_cast<UdmabufSurfaceYUV*>(aSurface));
+    surface->Unmap();
+  });
+  return dt.forget();
+}
+
+already_AddRefed<UdmabufSurfaceYUV> UdmabufSurfaceYUV::CreateUdmabufSurface(
+    int aWidth, int aHeight, RefPtr<mozilla::widget::DRMFormat> aFormat) {
+  auto surf = MakeRefPtr<UdmabufSurfaceYUV>();
+  if (!surf->CreateImpl(aWidth, aHeight, aFormat)) {
+    return nullptr;
+  }
+  return surf.forget();
+}
+
+RefPtr<UdmabufSurfaceYUV> UdmabufSurfaceYUV::Create(
+      uint8_t* aBuffer, const mozilla::layers::BufferDescriptor& aDescriptor) {
+  auto surf = MakeRefPtr<UdmabufSurfaceYUV>();
+  if (!surf->CreateImpl(aBuffer, aDescriptor)) {
     return nullptr;
   }
   return surf.forget();

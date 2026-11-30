@@ -29,6 +29,7 @@ class DataSourceSurface;
 class FileHandleWrapper;
 }  // namespace gfx
 namespace layers {
+class BufferDescriptor;
 class MemoryOrShmem;
 class SurfaceDescriptor;
 class SurfaceDescriptorBuffer;
@@ -56,10 +57,15 @@ class UdmabufSurface : public BufferSurface {
   static already_AddRefed<UdmabufSurface> CreateUdmabufSurface(
       const mozilla::layers::SurfaceDescriptor& aDesc);
 
+  static RefPtr<UdmabufSurface> Create(
+      uint8_t* aBuffer, const mozilla::layers::BufferDescriptor& aDescriptor);
+
   // Export surface to another process via. SurfaceDescriptor.
   virtual bool Serialize(
       mozilla::layers::SurfaceDescriptor& aOutDescriptor) = 0;
 
+  uint8_t* MapPlane(uint8_t aPlane, int32_t& aStride,
+                    mozilla::gfx::IntSize& aSize);
   bool IsMapped() { return (mMappedRegion != nullptr); };
   void Unmap();
 
@@ -120,11 +126,16 @@ class UdmabufSurface : public BufferSurface {
   // Release all underlying data.
   virtual void ReleaseSurface() = 0;
 
+#ifdef MOZ_WAYLAND
+  wl_buffer* CreateWlBuffer() override;
+#endif
 
   UdmabufSurface(SurfaceType aSurfaceType);
 
  protected:
-  virtual bool Create(const mozilla::layers::SurfaceDescriptor& aDesc) = 0;
+  virtual bool CreateImpl(const mozilla::layers::SurfaceDescriptor& aDesc) = 0;
+
+  bool CreateTexture(mozilla::gl::GLContext* aGLContext, int aPlane) override;
 
   // Import global ref count object from IPC by file descriptor.
   // This adds global ref count reference to the surface.
@@ -140,6 +151,9 @@ class UdmabufSurface : public BufferSurface {
                     uint32_t* aStride);
 
   bool CloseFileDescriptors();
+
+  bool ImportSurfaceDescriptor(
+      const mozilla::layers::SurfaceDescriptorDMABuf& aDesc);
 
   virtual ~UdmabufSurface();
 
@@ -170,13 +184,13 @@ class UdmabufSurfaceRGBA final : public UdmabufSurface {
   static already_AddRefed<UdmabufSurfaceRGBA> CreateUdmabufSurface(
       int aWidth, int aHeight,
       RefPtr<mozilla::widget::DRMFormat> aFormat = nullptr);
+  static RefPtr<UdmabufSurfaceRGBA> Create(
+      uint8_t* aBuffer, const mozilla::layers::BufferDescriptor& aDescriptor);
 
   bool Serialize(mozilla::layers::SurfaceDescriptor& aOutDescriptor) override;
 
   void ReleaseSurface() override;
 
-  void* Map(uint32_t aX, uint32_t aY, uint32_t aWidth, uint32_t aHeight,
-            uint32_t* aStride = nullptr);
   void* Map(uint32_t* aStride = nullptr);
   // Maps the surface and returns a DrawTarget for it. The surface is
   // unmapped when the DrawTarget is destroyed.
@@ -189,14 +203,43 @@ class UdmabufSurfaceRGBA final : public UdmabufSurface {
  private:
   ~UdmabufSurfaceRGBA();
 
-  bool CreateTexture(mozilla::gl::GLContext* aGLContext, int aPlane) override;
+  bool CreateImpl(int aWidth, int aHeight,
+                  RefPtr<mozilla::widget::DRMFormat> aFormat = nullptr);
 
-  bool Create(int aWidth, int aHeight,
-              RefPtr<mozilla::widget::DRMFormat> aFormat = nullptr);
+  bool CreateImpl(const mozilla::layers::SurfaceDescriptor& aDesc) override;
+  bool CreateImpl(uint8_t* aBuffer,
+                  const mozilla::layers::BufferDescriptor& aDescriptor);
+};
 
-  bool Create(const mozilla::layers::SurfaceDescriptor& aDesc) override;
+class UdmabufSurfaceYUV final : public UdmabufSurface {
+ public:
+  static already_AddRefed<UdmabufSurfaceYUV> CreateUdmabufSurface(
+      int aWidth, int aHeight,
+      RefPtr<mozilla::widget::DRMFormat> aFormat = nullptr);
+  static RefPtr<UdmabufSurfaceYUV> Create(
+      uint8_t* aBuffer, const mozilla::layers::BufferDescriptor& aDescriptor);
 
-  bool ImportSurfaceDescriptor(const mozilla::layers::SurfaceDescriptor& aDesc);
+  bool Serialize(mozilla::layers::SurfaceDescriptor& aOutDescriptor) override;
+
+  void ReleaseSurface() override;
+
+  void* Map(uint32_t* aStride = nullptr);
+  // Maps the surface and returns a DrawTarget for it. The surface is
+  // unmapped when the DrawTarget is destroyed.
+  already_AddRefed<mozilla::gfx::DrawTarget> Lock() override;
+
+  UdmabufSurfaceYUV();
+  UdmabufSurfaceYUV(const UdmabufSurfaceYUV&) = delete;
+  UdmabufSurfaceYUV& operator=(const UdmabufSurfaceYUV&) = delete;
+
+ private:
+  ~UdmabufSurfaceYUV();
+
+  bool CreateImpl(int aWidth, int aHeight,
+                  RefPtr<mozilla::widget::DRMFormat> aFormat = nullptr);
+  bool CreateImpl(const mozilla::layers::SurfaceDescriptor& aDesc) override;
+  bool CreateImpl(uint8_t* aBuffer,
+                  const mozilla::layers::BufferDescriptor& aDescriptor);
 };
 
 #endif
