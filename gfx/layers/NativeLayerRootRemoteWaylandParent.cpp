@@ -27,6 +27,7 @@ NativeLayerRootRemoteWaylandParent::RecvCommitNativeLayerCommands(
   for (auto& command : aCommands) {
     switch (command.type()) {
       case NativeLayerCommand::TCommandCreateLayer: {
+        fprintf(stderr, "%s CreateLayer\n", __func__);
         auto& createLayer = command.get_CommandCreateLayer();
         HandleCreateLayer(createLayer.ID(), createLayer.Size(),
                           createLayer.Opaque());
@@ -34,6 +35,7 @@ NativeLayerRootRemoteWaylandParent::RecvCommitNativeLayerCommands(
       }
 
       case NativeLayerCommand::TCommandCreateLayerForExternalTexture: {
+        fprintf(stderr, "%s CreateLayerForExternalTexture\n", __func__);
         auto& createLayerForExternalTexture =
             command.get_CommandCreateLayerForExternalTexture();
         HandleCreateLayerForExternalTexture(
