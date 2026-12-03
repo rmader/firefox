@@ -298,6 +298,7 @@ already_AddRefed<gfx::DrawTarget> SHMBufSurfaceRGBA::Lock() {
 
 #ifdef MOZ_WAYLAND
 wl_buffer* SHMBufSurfaceRGBA::CreateWlBuffer() {
+  fprintf(stderr, "SHMBufSurfaceRGBA::CreateWlBuffer\n");
   // We can't create wl_buffer on borrowed SHM memory.
   if (!mShmPool) {
     return nullptr;
