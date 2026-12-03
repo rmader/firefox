@@ -78,13 +78,16 @@ BufferTransaction* WaylandBuffer::GetTransaction(
     if (transaction->CanRecycle(aSurfaceLock.GetSurface())) {
       LOGWAYLAND("WaylandBuffer::GetTransaction() [%p] reuse transaction [%d]",
                  (void*)this, (int)mBufferTransactions.Length());
+      fprintf(stderr, "%s out1\n", __func__);
       return transaction;
     }
   }
 
+  fprintf(stderr, "%s mExternalWlBuffer %p\n", __func__, mExternalWlBuffer);
   wl_buffer* buffer = mExternalWlBuffer;
   if (!buffer) {
     buffer = CreateWlBuffer();
+    fprintf(stderr, "%s buffer %p\n", __func__, buffer);
   }
   if (!buffer) {
     gfxCriticalError()

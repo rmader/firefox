@@ -751,7 +751,7 @@ bool UdmabufSurface::CreateTexture(GLContext* aGLContext, int aPlane) {
 
 #ifdef MOZ_WAYLAND
 wl_buffer* UdmabufSurface::CreateWlBuffer() {
-  fprintf(stderr, "%s\n", __func__);
+  fprintf(stderr, "UdmabufSurface::CreateWlBuffer\n");
 
   nsWaylandDisplay* waylandDisplay = widget::WaylandDisplayGet();
   auto* dmabuf = waylandDisplay->GetDmabuf();
@@ -776,8 +776,10 @@ wl_buffer* UdmabufSurface::CreateWlBuffer() {
   }
 
   int32_t format = GetFOURCCFormat();
-  if (VA_FOURCC_I420)
+  if (format == VA_FOURCC_I420) {
+    fprintf(stderr, "YUV!\n");
     format = DRM_FORMAT_YUV420;
+  }
 
   LOGDMABUF(
       "  zwp_linux_buffer_params_v1_create_immed() [%d x %d], fourcc [%x]",

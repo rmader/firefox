@@ -523,12 +523,14 @@ void BufferTextureHost::CreateRenderTexture(
 
   RefPtr<wr::RenderTextureHost> texture;
 #ifdef MOZ_WAYLAND
-  if (UseExternalTextures()) {
+  if (true /*UseExternalTextures()*/) {
+    fprintf(stderr, "%s 1\n", __func__);
     texture = MakeRefPtr<wr::RenderLinuxTextureHost>(GetBuffer(),
                                                      GetBufferDescriptor());
   } else
 #endif
   {
+    fprintf(stderr, "%s 2\n", __func__);
     texture = MakeRefPtr<wr::RenderBufferTextureHost>(GetBuffer(),
                                                       GetBufferDescriptor());
   }

@@ -216,11 +216,11 @@ void NativeLayerRootRemoteWaylandParent::HandleChangedSurface(
   // reuse it.
   RefPtr<widget::WaylandBuffer> buffer;
   if (aDesc) {
-    if (RefPtr<DMABufSurface> surface =
+    /*if (RefPtr<DMABufSurface> surface =
             DMABufSurface::CreateDMABufSurface(SurfaceDescriptor(*aDesc))) {
       surface->GlobalRefRelease();
       buffer = widget::WaylandBuffer::Create(surface);
-    } else if (RefPtr<UdmabufSurface> surface =
+    } else*/ if (RefPtr<UdmabufSurface> surface =
             UdmabufSurface::CreateUdmabufSurface(SurfaceDescriptor(*aDesc))) {
       surface->GlobalRefRelease();
       buffer = widget::WaylandBuffer::Create(surface);
