@@ -230,7 +230,11 @@ UniquePtr<RenderCompositor> RenderCompositor::Create(
     // compositor due to system limitations.
     if (gfx::gfxVars::UseWebRenderCompositor() &&
         aWidget->GetCompositorOptions().AllowNativeCompositor()) {
-      return RenderCompositorNativeSWGL::Create(aWidget, aError);
+        if (StaticPrefs::gfx_webrender_layer_compositor()) {
+          return RenderCompositorLayerNativeOGL::Create(aWidget, aError);
+        } else {
+          return RenderCompositorNativeOGL::Create(aWidget, aError);
+        }
     }
 #endif
     UniquePtr<RenderCompositor> comp =
