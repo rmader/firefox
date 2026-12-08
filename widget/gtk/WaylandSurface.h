@@ -458,6 +458,7 @@ class WaylandSurface final {
   // For non-compositing rendering (old) mParent is WaylandSurface
   // owned by parent nsWindow.
   RefPtr<WaylandSurface> mParent;
+  nsTArray<RefPtr<WaylandSurface>> mChildren;
 
   // wl_surface setup/states
   WUniquePtr<wl_surface> mSurface;

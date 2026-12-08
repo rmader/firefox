@@ -453,6 +453,9 @@ bool WaylandSurface::MapLocked(const WaylandSurfaceLock& aProofOfLock,
     LOGWAYLAND("    Failed - can't create sub-surface!");
     return false;
   }
+  if (mParent && mParent->mIsRootSurface) {
+    mParent->mChildren.AppendElement(this);
+  }
 
   mSubsurfaceDesync = aSubsurfaceDesync;
   if (aSubsurfaceDesync) {
@@ -581,6 +584,9 @@ void WaylandSurface::UnmapLocked(WaylandSurfaceLock& aSurfaceLock) {
 
   // Remove subsurface to make the WaylandSurface hidden.
   mSubsurface = nullptr;
+  if (mParent && mParent->mIsRootSurface) {
+    mParent->mChildren.RemoveElement(this);
+  }
 
   mColorSurface = nullptr;
   mColorRepresentationSurface = nullptr;
@@ -728,6 +734,10 @@ void WaylandSurface::SetOpaqueRegionLocked(
   MOZ_DIAGNOSTIC_ASSERT(&aProofOfLock == mSurfaceLock);
   if (!IsOpaqueRegionEnabled()) {
     return;
+  }
+
+  if (mIsRootSurface && mChildren.Length() == 1) {
+    mChildren[0]->SetOpaqueRegion(aRegion);
   }
 
   // Region should be in surface-logical coordinates, so we need to divide by
