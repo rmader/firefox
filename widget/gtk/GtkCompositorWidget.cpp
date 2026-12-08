@@ -36,6 +36,8 @@ GtkCompositorWidget::GtkCompositorWidget(
       mWidget(std::move(aWindow)),
       mClientSize(LayoutDeviceIntSize(aInitData.clientSize()),
                   "GtkCompositorWidget::mClientSize") {
+  fprintf(stderr, "GtkCompositorWidget::Init %p gpu %d\n", this, XRE_IsGPUProcess());
+
 #if defined(MOZ_X11)
   if (GdkIsX11Display()) {
     ConfigureX11Backend((Window)aInitData.XWindow());
@@ -149,6 +151,7 @@ LayoutDeviceIntRegion GtkCompositorWidget::GetTransparentRegion() {
 
 #ifdef MOZ_WAYLAND
 void GtkCompositorWidget::Init(CompositorWidgetInitData&& aInitData) {
+  fprintf(stderr, "GtkCompositorWidget::Init %p gpu %d\n", this, XRE_IsGPUProcess());
   MOZ_ASSERT(XRE_IsGPUProcess());
   // This method is only intended to be called from the GPU process,
   // which is why it uses move semantics for aInitData.
@@ -160,6 +163,7 @@ void GtkCompositorWidget::Init(CompositorWidgetInitData&& aInitData) {
 }
 
 mozilla::layers::NativeLayerRoot* GtkCompositorWidget::GetNativeLayerRoot() {
+  fprintf(stderr, "GtkCompositorWidget::Init %p gpu %d\n", this, XRE_IsGPUProcess());
   if (!mNativeLayerRoot) {
     CreateNativeLayerRoot();
     MOZ_ASSERT(mNativeLayerRoot);

@@ -46,9 +46,12 @@ extern LazyLogModule gRenderThreadLog;
 
 UniquePtr<RenderCompositor> RenderCompositorOGLSWGL::Create(
     const RefPtr<widget::CompositorWidget>& aWidget, nsACString& aError) {
-  if (!aWidget->GetCompositorOptions().AllowSoftwareWebRenderOGL()) {
+  fprintf(stderr, "RenderCompositorOGLSWGL::Create\n");
+    
+  /*if (!aWidget->GetCompositorOptions().AllowSoftwareWebRenderOGL()) {
+    fprintf(stderr, "out1\n");
     return nullptr;
-  }
+  }*/
 
   RefPtr<Compositor> compositor;
 #ifdef MOZ_WIDGET_ANDROID
@@ -82,17 +85,18 @@ UniquePtr<RenderCompositor> RenderCompositorOGLSWGL::Create(
   if (!compositorOGL->Initialize(&log)) {
     gfxCriticalNote << "Failed to initialize CompositorOGL for SWGL: "
                     << log.get();
-    return nullptr;
+    fprintf(stderr, "out2\n");
   }
   compositor = compositorOGL;
 #endif
 
   if (!compositor) {
-    return nullptr;
+    fprintf(stderr, "out3\n");
   }
 
   void* ctx = wr_swgl_create_context();
   if (!ctx) {
+    fprintf(stderr, "out4\n");
     gfxCriticalNote << "Failed SWGL context creation for WebRender";
     return nullptr;
   }

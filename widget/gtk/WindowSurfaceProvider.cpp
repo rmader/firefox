@@ -51,6 +51,7 @@ WindowSurfaceProvider::WindowSurfaceProvider()
       mXVisual(nullptr)
 #endif
 {
+  fprintf(stderr, "WindowSurfaceProvider() %p gpu %d\n", this, XRE_IsGPUProcess());
 }
 
 WindowSurfaceProvider::~WindowSurfaceProvider() {
@@ -67,9 +68,11 @@ WindowSurfaceProvider::~WindowSurfaceProvider() {
 bool WindowSurfaceProvider::Initialize(RefPtr<nsWindow> aWidget) {
   mWindowSurfaceValid = false;
   mWidget = std::move(aWidget);
+  fprintf(stderr, "WindowSurfaceProvider::Initialize %p 1 gpu %d\n", this, XRE_IsGPUProcess());
   return true;
 }
 bool WindowSurfaceProvider::Initialize(GtkCompositorWidget* aCompositorWidget) {
+  fprintf(stderr, "WindowSurfaceProvider::Initialize 2 gpu %d\n", XRE_IsGPUProcess());
   mWindowSurfaceValid = false;
   mCompositorWidget = aCompositorWidget;
   mWidget = static_cast<nsWindow*>(aCompositorWidget->RealWidget());
@@ -167,9 +170,12 @@ WindowSurfaceProvider::StartRemoteDrawingInRegion(
   auto unlockMutex = MakeScopeExit([&] { mMutex.Unlock(); });
 
   if (!mWindowSurfaceValid) {
+    fprintf(stderr, "WindowSurfaceProvider::StartRemoteDrawingInRegion clear! %p gpu %d %p\n", this, XRE_IsGPUProcess(), mWindowSurface.get());
     mWindowSurface = nullptr;
     mWindowSurfaceValid = true;
   }
+  
+  fprintf(stderr, "WindowSurfaceProvider::StartRemoteDrawingInRegion %p gpu %d %p\n", this, XRE_IsGPUProcess(), mWindowSurface.get());
 
   if (!mWindowSurface) {
     mWindowSurface = CreateWindowSurface();

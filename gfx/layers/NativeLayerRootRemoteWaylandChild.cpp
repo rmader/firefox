@@ -17,6 +17,8 @@ namespace layers {
 already_AddRefed<NativeLayer> NativeLayerRootRemoteWaylandChild::CreateLayer(
     const gfx::IntSize& aSize, bool aIsOpaque,
     SurfacePoolHandle* aSurfacePoolHandle) {
+  fprintf(stderr, "NativeLayerRootRemoteWaylandChild::%s CreateLayer %d\n", __func__, XRE_IsGPUProcess());
+  MOZ_ASSERT(false);
   RefPtr layer = MakeRefPtr<NativeLayerRemoteWayland>(
       aSize, aIsOpaque, aSurfacePoolHandle->AsSurfacePoolHandleWayland(),
       mDRMFormat);

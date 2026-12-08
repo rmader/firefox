@@ -130,7 +130,7 @@ RefPtr<WaylandBuffer> SurfacePoolWayland::ObtainBufferFromPool(
   }
 
   RefPtr<WaylandBuffer> buffer;
-  if (aGL) {
+  if (false/*aGL*/) {
     buffer = widget::WaylandBuffer::CreateDMABuf(
         LayoutDeviceIntSize::FromUnknownSize(aSize), aGL, aFormat);
   } else if (XRE_IsGPUProcess()) {

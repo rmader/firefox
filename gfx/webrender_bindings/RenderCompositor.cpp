@@ -230,12 +230,14 @@ UniquePtr<RenderCompositor> RenderCompositor::Create(
     // compositor due to system limitations.
     if (gfx::gfxVars::UseWebRenderCompositor() &&
         aWidget->GetCompositorOptions().AllowNativeCompositor()) {
-      return RenderCompositorNativeSWGL::Create(aWidget, aError);
+      //fprintf(stderr, "%s RenderCompositorNativeSWGL\n", __func__);
+      //return RenderCompositorNativeSWGL::Create(aWidget, aError);
     }
 #endif
     UniquePtr<RenderCompositor> comp =
         RenderCompositorLayersSWGL::Create(aWidget, aError);
     if (comp) {
+      fprintf(stderr, "%s RenderCompositorLayersSWGL\n", __func__);
       return comp;
     }
 #if defined(MOZ_WIDGET_ANDROID)
@@ -245,6 +247,7 @@ UniquePtr<RenderCompositor> RenderCompositor::Create(
       return nullptr;
     }
 #endif
+    fprintf(stderr, "%s RenderCompositorSWGL\n", __func__);
     return RenderCompositorSWGL::Create(aWidget, aError);
   }
 

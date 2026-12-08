@@ -27,7 +27,7 @@ NativeLayerRootRemoteWaylandParent::RecvCommitNativeLayerCommands(
   for (auto& command : aCommands) {
     switch (command.type()) {
       case NativeLayerCommand::TCommandCreateLayer: {
-        fprintf(stderr, "%s CreateLayer\n", __func__);
+        fprintf(stderr, "NativeLayerRootRemoteWaylandParent::%s CreateLayer gpu %d\n", __func__, XRE_IsGPUProcess());
         auto& createLayer = command.get_CommandCreateLayer();
         HandleCreateLayer(createLayer.ID(), createLayer.Size(),
                           createLayer.Opaque());
