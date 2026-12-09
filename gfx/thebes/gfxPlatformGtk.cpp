@@ -313,17 +313,21 @@ void gfxPlatformGtk::InitPlatformGPUProcessPrefs() {
   FeatureState& feature = gfxConfig::GetFeature(Feature::GPU_PROCESS);
 
   if (IsWaylandDisplay()) {
-    feature.Disable(FeatureStatus::Blocked, "Disabled on Wayland",
-                    "FEATURE_FAILURE_BUG_2095747"_ns);
-  }
+    // GPU process uses WebRender compositor and dmabuf on Wayland.
+    if (!CheckDmabuf(feature)) {
+      return;
+    }
 
-  // GPU process uses WebRender compositor and dmabuf on Wayland.
-  if (IsWaylandDisplay() && !CheckDmabuf(feature)) {
-    return;
-  }
+    if (!WaylandDisplayGet()->GetFractionalScaleManager()) {
+      feature.Disable(FeatureStatus::Blocklisted,
+                      "Missing wp_fractional_scale support",
+                      "FEATURE_FAILURE_REQUIRES_DISPLAY"_ns);
+    }
 
-  // GPU process also needs WEBRENDER_COMPOSITOR but we configure that
-  // together with HDR setup at InitHDRConfig().
+    // GPU process also needs WEBRENDER_COMPOSITOR but we configure that
+    // together with HDR setup at InitHDRConfig(). Likewise we disable it when
+    // using SW-WR.
+  }
 }
 
 void gfxPlatformGtk::InitPlatformHardwareVideoConfig() {
@@ -426,12 +430,16 @@ void gfxPlatformGtk::InitWebRenderConfig() {
 #ifdef MOZ_WAYLAND
   // The GPU process can't draw into Wayland widget surfaces, so it requires
   // the native compositor.
-  if (IsWaylandDisplay() && !feature.IsEnabled()) {
-    FeatureState& gpuProc = gfxConfig::GetFeature(Feature::GPU_PROCESS);
-    if (gpuProc.IsEnabled()) {
+  FeatureState& gpuProc = gfxConfig::GetFeature(Feature::GPU_PROCESS);
+  if (IsWaylandDisplay() && gpuProc.IsEnabled()) {
+    if (!feature.IsEnabled()) {
       gpuProc.ForceDisable(FeatureStatus::Blocked,
                            "Wayland GPU process requires the native compositor",
                            "FEATURE_FAILURE_WAYLAND_NO_NATIVE_COMPOSITOR"_ns);
+    } else if (gfxVars::UseSoftwareWebRender()) {
+      gpuProc.Disable(FeatureStatus::Blocked,
+                      "Requires hardware WebRender",
+                      "FEATURE_FAILURE_REQUIRES_HW_WEBRENDER"_ns);
     }
   }
 #endif
