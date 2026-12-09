@@ -3980,6 +3980,32 @@ bool gfxPlatform::FallbackFromAcceleration(FeatureStatus aStatus,
   }
 #endif
 
+#ifdef MOZ_WIDGET_GTK
+  if (!gfxVars::UseSoftwareWebRender()) {
+    gfxCriticalNote << "Fallback WR to SW-WR. Disable GPU process, HDR and "
+                       "hardware video en-/decoding.";
+
+    if (gfxConfig::IsEnabled(Feature::VIDEO_HDR)) {
+      gfxConfig::GetFeature(Feature::VIDEO_HDR)
+          .ForceDisable(aStatus, aMessage, aFailureId);
+    }
+    if (gfxConfig::IsEnabled(Feature::HARDWARE_VIDEO_DECODING)) {
+      gfxConfig::GetFeature(Feature::HARDWARE_VIDEO_DECODING)
+          .ForceDisable(aStatus, aMessage, aFailureId);
+    }
+    if (gfxConfig::IsEnabled(Feature::HARDWARE_VIDEO_ENCODING)) {
+      gfxConfig::GetFeature(Feature::HARDWARE_VIDEO_ENCODING)
+          .ForceDisable(aStatus, aMessage, aFailureId);
+    }
+
+    gfxVars::SetUseSoftwareWebRender(true);
+    gfxVars::SetVideoHDR(false);
+    gfxVars::SetCanUseHardwareVideoEncoding(false);
+    gfxVars::SetCanUseHardwareVideoDecoding(false);
+    return false;
+  }
+#endif
+
   if (!gfxVars::UseSoftwareWebRender()) {
     // Fallback from WebRender to Software WebRender.
     gfxCriticalNote << "Fallback WR to SW-WR";
