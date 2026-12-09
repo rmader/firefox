@@ -4008,6 +4008,18 @@ bool gfxPlatform::FallbackFromAcceleration(FeatureStatus aStatus,
   }
 #endif
 
+#ifdef MOZ_WIDGET_GTK
+  if (!gfxVars::UseSoftwareWebRender()) {
+    gfxCriticalNote << "Fallback WR to SW-WR. Disable GPU process, compositing, HDR, hardware video en-/decoding and WebGPU.";
+    gfxVars::SetUseSoftwareWebRender(true);
+    gfxVars::SetUseWebRenderCompositor(false);
+    gfxVars::SetVideoHDR(false);
+    gfxVars::SetCanUseHardwareVideoDecoding(false);
+    gfxVars::SetCanUseHardwareVideoEncoding(false);
+    return false;
+  }
+#endif
+
   if (!gfxVars::UseSoftwareWebRender()) {
     // Fallback from WebRender to Software WebRender.
     gfxCriticalNote << "Fallback WR to SW-WR";
