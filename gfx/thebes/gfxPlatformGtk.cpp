@@ -311,6 +311,11 @@ void gfxPlatformGtk::InitHDRConfig() {
 void gfxPlatformGtk::InitPlatformGPUProcessPrefs() {
   FeatureState& feature = gfxConfig::GetFeature(Feature::GPU_PROCESS);
 
+  if (IsWaylandDisplay()) {
+    feature.Disable(FeatureStatus::Blocked, "Disabled on Wayland",
+                    "FEATURE_FAILURE_BUG_2095747"_ns);
+  }
+
   // GPU process uses WebRender compositor and dmabuf on Wayland.
   if (IsWaylandDisplay() && !CheckWaylandAndDmabuf(feature)) {
     return;
