@@ -6558,20 +6558,27 @@ void nsWindow::DestroyCompositor() {
 void nsWindow::NotifyCompositorSessionLost(
     mozilla::layers::CompositorSession* aSession) {
   nsIWidget::NotifyCompositorSessionLost(aSession);
+  
+  fprintf(stderr, "%s <---------\n", __func__);
 
   if (!mIsMapped) {
+    fprintf(stderr, "%s out 1\n", __func__);
     return;
   }
 
   // The new compositor has no display list for this window until the parent
   // paints it again. Invalidate the window.
   if (NS_IsMainThread()) {
+    fprintf(stderr, "%s main\n", __func__);
     gdk_window_invalidate_rect(mGdkWindow, nullptr, FALSE);
   } else {
+    fprintf(stderr, "%s non-main\n", __func__);
     NS_DispatchToMainThread(NS_NewRunnableFunction(
         "gdk_window_invalidate_rect()", [self = RefPtr(this), this]() {
           if (mIsMapped) {
             gdk_window_invalidate_rect(mGdkWindow, nullptr, FALSE);
+          } else {
+            fprintf(stderr, "%s out 2 <------------\n", __func__);
           }
         }));
   }
