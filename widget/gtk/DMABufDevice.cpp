@@ -239,6 +239,15 @@ DMABufDevice::~DMABufDevice() {
 bool DMABufDevice::Init() {
   LOGDMABUF(("DMABufDevice::Init()"));
 
+  // Unconditionally enable memory reporting before any GBM related checks.
+  if (NS_IsMainThread()) {
+    DMABufSurface::InitMemoryReporting();
+  } else {
+    NS_DispatchToMainThread(
+        NS_NewRunnableFunction("DMABufSurface::InitMemoryReporting()",
+                               [] { DMABufSurface::InitMemoryReporting(); }));
+  }
+
   if (!GbmLib::IsAvailable()) {
     LOGDMABUF(("GbmLib is not available!"));
     mFailureId = "FEATURE_FAILURE_NO_LIBGBM";
@@ -275,14 +284,6 @@ bool DMABufDevice::Init() {
                mDrmRenderNode.get(), strerror(errno)));
     mFailureId = "FEATURE_FAILURE_NO_DRM_DEVICE";
     return false;
-  }
-
-  if (NS_IsMainThread()) {
-    DMABufSurface::InitMemoryReporting();
-  } else {
-    NS_DispatchToMainThread(
-        NS_NewRunnableFunction("DMABufSurface::InitMemoryReporting()",
-                               [] { DMABufSurface::InitMemoryReporting(); }));
   }
 
   LOGDMABUF(("DMABuf is enabled"));
