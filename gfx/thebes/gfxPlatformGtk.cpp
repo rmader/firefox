@@ -149,7 +149,24 @@ void gfxPlatformGtk::InitDmabufConfig() {
                               "FEATURE_FAILURE_USER_FORCE_DISABLED"_ns);
   }
 
-  if (featureDmabuf.IsEnabled()) {
+  FeatureState& featureExport =
+      gfxConfig::GetFeature(Feature::DMABUF_SURFACE_EXPORT);
+  featureExport.EnableByDefault();
+  if (NS_FAILED(gfxInfo->GetFeatureStatus(
+          nsIGfxInfo::FEATURE_DMABUF_SURFACE_EXPORT, failureId, &status)) ||
+      status != nsIGfxInfo::FEATURE_STATUS_OK) {
+#ifdef NIGHTLY_BUILD
+    if (StaticPrefs::widget_dmabuf_export_force_enabled_AtStartup()) {
+      featureExport.UserForceEnable("Force-enabled by pref");
+    } else
+#endif
+    {
+      featureExport.Disable(FeatureStatus::Blocked, "Blocklisted by gfxInfo",
+                            failureId);
+    }
+  }
+
+  if (featureDmabuf.IsEnabled() && !featureExport.IsEnabled()) {
     DMABufDeviceLock device;
     if (!device.GetDMABufDevice()->IsEnabled(failureId)) {
       featureDmabuf.ForceDisable(FeatureStatus::Failed, "Failed to configure",
@@ -169,23 +186,6 @@ void gfxPlatformGtk::InitDmabufConfig() {
           &status)) &&
       status == nsIGfxInfo::FEATURE_STATUS_OK) {
     gfxVars::SetUseDMABufYUVDirectComposition(true);
-  }
-
-  FeatureState& featureExport =
-      gfxConfig::GetFeature(Feature::DMABUF_SURFACE_EXPORT);
-  featureExport.EnableByDefault();
-  if (NS_FAILED(gfxInfo->GetFeatureStatus(
-          nsIGfxInfo::FEATURE_DMABUF_SURFACE_EXPORT, failureId, &status)) ||
-      status != nsIGfxInfo::FEATURE_STATUS_OK) {
-#ifdef NIGHTLY_BUILD
-    if (StaticPrefs::widget_dmabuf_export_force_enabled_AtStartup()) {
-      featureExport.UserForceEnable("Force-enabled by pref");
-    } else
-#endif
-    {
-      featureExport.Disable(FeatureStatus::Blocked, "Blocklisted by gfxInfo",
-                            failureId);
-    }
   }
 
   FeatureState& featureDmabufWebGL =
