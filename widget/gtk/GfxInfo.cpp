@@ -1198,17 +1198,29 @@ const nsTArray<RefPtr<GfxDriverInfo>>& GfxInfo::GetGfxDriverInfo() {
 
     ////////////////////////////////////
     // FEATURE_DMABUF_SURFACE_EXPORT
-    // Disabled on all Mesa drivers due to various issue, among them:
+    // Disabled on all hardware Mesa drivers due to various issue, among them:
     // https://gitlab.freedesktop.org/mesa/mesa/-/issues/6666
     // https://gitlab.freedesktop.org/mesa/mesa/-/issues/6796
     // https://gitlab.freedesktop.org/mesa/mesa/-/issues/6688
     // https://gitlab.freedesktop.org/mesa/mesa/-/issues/6988
     APPEND_TO_DRIVER_BLOCKLIST_EXT(
         OperatingSystem::Linux, ScreenSizeStatus::All, BatteryStatus::All,
-        WindowProtocol::All, DriverVendor::MesaAll, DeviceFamily::All,
+        WindowProtocol::All, DriverVendor::HardwareMesaAll, DeviceFamily::All,
         nsIGfxInfo::FEATURE_DMABUF_SURFACE_EXPORT,
         nsIGfxInfo::FEATURE_BLOCKED_DEVICE, DRIVER_COMPARISON_IGNORED,
         V(0, 0, 0, 0), "FEATURE_FAILURE_BROKEN_DRIVER", "");
+
+    // Software driver may support dmabuf via udmabuf. As they don't have drm
+    // devices they can't use the GBM platform for buffer allocation, thus use
+    // dmabuf export instead.
+#ifndef NIGHTLY_BUILD
+    APPEND_TO_DRIVER_BLOCKLIST_EXT(
+        OperatingSystem::Linux, ScreenSizeStatus::All, BatteryStatus::All,
+        WindowProtocol::All, DriverVendor::SoftwareMesaAll, DeviceFamily::All,
+        nsIGfxInfo::FEATURE_DMABUF_SURFACE_EXPORT,
+        nsIGfxInfo::FEATURE_BLOCKED_DEVICE, DRIVER_COMPARISON_IGNORED,
+        V(0, 0, 0, 0), "FEATURE_FAILURE_SOFTWARE_MESA_DMABUF_EXPORT", "");
+#endif
 
     ////////////////////////////////////
     // FEATURE_DMABUF_WEBGL
