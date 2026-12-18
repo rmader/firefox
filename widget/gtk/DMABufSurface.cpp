@@ -1199,9 +1199,6 @@ wl_buffer* DMABufSurfaceRGBA::CreateWlBuffer() {
     return nullptr;
   }
 
-  fprintf(stderr, "DMABufSurfaceRGBA::CreateWlBuffer %p 0x%x planes: %d %dx%d\n",
-          this, GetFOURCCFormat(), mBufferPlaneCount, GetWidth(), GetHeight());
-
   LOGDMABUF(
       "DMABufSurfaceRGBA::CreateWlBuffer() UID %d format %s size [%d x %d]",
       mUID, GetSurfaceTypeName(), GetWidth(), GetHeight());
@@ -2270,8 +2267,6 @@ wl_buffer* DMABufSurfaceYUV::CreateWlBuffer() {
         << "DMABufSurfaceYUV::CreateWlBuffer(): Missing DMABuf support!";
     return nullptr;
   }
-
-  fprintf(stderr, "DMABufSurfaceYUV::CreateWlBuffer 0x%x planes: %d <---------\n", GetFOURCCFormat(), mBufferPlaneCount);
 
   LOGDMABUF(
       "DMABufSurfaceYUV::CreateWlBuffer() UID %d format %s size [%d x %d]",

@@ -514,7 +514,6 @@ DRMFormat* GlobalDMABufFormats::GetDRMFormat(int32_t aFOURCCFormat) {
 
 bool GlobalDMABufFormats::SupportsDirectComposition(
     mozilla::gfx::SurfaceFormat aFormat) const {
-  return false;
   // We directly composite YUV in HW format (P010/NV12) only.
   gfx::SurfaceFormat format = aFormat;
   gfx::SurfaceFormat hwFormat = BufferSurface::GetHWFormat(aFormat);
