@@ -323,7 +323,7 @@ void BufferTransaction::WlBufferDeleteLocked(
     wl_proxy_set_user_data((wl_proxy*)mWLBuffer, nullptr);
     mWLBuffer = nullptr;
   } else {
-    MozClearPointer(mWLBuffer, wl_buffer_destroy);
+    // MozClearPointer(mWLBuffer, wl_buffer_destroy);
   }
 }
 
@@ -410,7 +410,7 @@ BufferTransaction::~BufferTransaction() {
   MOZ_COUNT_DTOR(BufferTransaction);
   LOGWAYLAND("BufferTransaction::~BufferTransaction() [%p] ", this);
   MOZ_DIAGNOSTIC_ASSERT(mBufferState == BufferState::Deleted);
-  MOZ_DIAGNOSTIC_ASSERT(!mWLBuffer);
+  // MOZ_DIAGNOSTIC_ASSERT(!mWLBuffer);
 }
 
 }  // namespace mozilla::widget

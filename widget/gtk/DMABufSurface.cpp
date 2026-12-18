@@ -1215,6 +1215,11 @@ void DMABufSurfaceRGBA::ReleaseSurface() {
 
 #ifdef MOZ_WAYLAND
 wl_buffer* DMABufSurfaceRGBA::CreateWlBuffer() {
+  if (mWlBuffer) {
+    fprintf(stderr, "%s cached!\n", __func__);
+    return mWlBuffer;
+  }
+
   nsWaylandDisplay* waylandDisplay = widget::WaylandDisplayGet();
   auto* dmabuf = waylandDisplay->GetDmabuf();
   if (!dmabuf) {
@@ -1222,6 +1227,8 @@ wl_buffer* DMABufSurfaceRGBA::CreateWlBuffer() {
         << "DMABufSurfaceRGBA::CreateWlBuffer(): Missing DMABuf support!";
     return nullptr;
   }
+
+  fprintf(stderr, "%s\n", __func__);
 
   LOGDMABUF(
       "DMABufSurfaceRGBA::CreateWlBuffer() UID %d format %s size [%d x %d]",
@@ -1263,6 +1270,7 @@ wl_buffer* DMABufSurfaceRGBA::CreateWlBuffer() {
   } else {
     wl_proxy_set_queue((wl_proxy*)data.buffer, nullptr);
     LOGDMABUF("  created wl_buffer [%p]", data.buffer);
+    mWlBuffer = data.buffer;
   }
 
   zwp_linux_buffer_params_v1_destroy(params);

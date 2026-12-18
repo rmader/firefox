@@ -163,6 +163,8 @@ class DMABufSurface : public BufferSurface {
   RefPtr<mozilla::gfx::FileHandleWrapper> mSemaphoreFd;
   bool mSemaphoreFdIsSyncFd = false;
 
+  struct wl_buffer* mWlBuffer = nullptr;
+
   mozilla::Mutex mSurfaceLock MOZ_UNANNOTATED;
 };
 
