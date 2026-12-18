@@ -271,8 +271,11 @@ bool BufferSurface::HasValidYUVSize() const {
 }
 
 bool BufferSurface::SupportsDirectComposition() {
-  return GdkIsWaylandDisplay() && HasValidYUVSize() &&
+  bool res = /*GdkIsWaylandDisplay() &&*/ HasValidYUVSize() &&
          GetGlobalDMABufFormats()->SupportsDirectComposition(GetFormat());
+  /*fprintf(stderr, "%s %d %d %d -> %d\n", __func__, GdkIsWaylandDisplay(),
+          HasValidYUVSize(), GetGlobalDMABufFormats()->SupportsDirectComposition(GetFormat()), res);*/
+  return res;
 }
 
 bool BufferSurface::HasAlpha() const {
