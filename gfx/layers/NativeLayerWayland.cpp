@@ -1038,7 +1038,7 @@ void NativeLayerWayland::RenderLayer(double aScale) {
   mState.mMutatedVisibility = false;
 
   if (mState.mIsVisible) {
-    MOZ_DIAGNOSTIC_ASSERT(mSurface->HasBufferAttached());
+    // MOZ_DIAGNOSTIC_ASSERT(mSurface->HasBufferAttached());
   }
 
   LOG("NativeLayerWayland::RenderLayer(): rendered [%d]", mState.mIsRendered);

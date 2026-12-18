@@ -1180,6 +1180,30 @@ bool DMABufSurfaceRGBA::CreateTexture(GLContext* aGLContext, int aPlane) {
   return true;
 }
 
+typedef struct {
+  bool done;
+  struct wl_buffer* buffer;
+} ConstructBufferData;
+
+static void create_succeeded(void* data,
+                             struct zwp_linux_buffer_params_v1* params,
+                             struct wl_buffer* new_buffer) {
+  ConstructBufferData* data2 = (ConstructBufferData*)data;
+
+  data2->buffer = new_buffer;
+  data2->done = true;
+}
+
+static void create_failed(void* data,
+                          struct zwp_linux_buffer_params_v1* params) {
+  ConstructBufferData* data2 = (ConstructBufferData*)data;
+
+  data2->done = true;
+}
+
+static const struct zwp_linux_buffer_params_v1_listener params_listener = {
+    create_succeeded, create_failed};
+
 void DMABufSurfaceRGBA::ReleaseSurface() {
   LOGDMABUF("DMABufSurfaceRGBA::ReleaseSurface() UID %d", mUID);
   MOZ_ASSERT(!IsMapped(), "We can't release mapped buffer!");
@@ -1203,8 +1227,13 @@ wl_buffer* DMABufSurfaceRGBA::CreateWlBuffer() {
       "DMABufSurfaceRGBA::CreateWlBuffer() UID %d format %s size [%d x %d]",
       mUID, GetSurfaceTypeName(), GetWidth(), GetHeight());
 
+  auto* dmabufWrapper =
+      static_cast<zwp_linux_dmabuf_v1*>(wl_proxy_create_wrapper(dmabuf));
+  auto* dmabufQueue = wl_display_create_queue(waylandDisplay->GetDisplay());
+  wl_proxy_set_queue((wl_proxy*)dmabufWrapper, dmabufQueue);
+
   struct zwp_linux_buffer_params_v1* params =
-      zwp_linux_dmabuf_v1_create_params(dmabuf);
+      zwp_linux_dmabuf_v1_create_params(dmabufWrapper);
 
   LOGDMABUF("  layer [0] modifier %" PRIx64, mBufferModifier);
   for (int i = 0; i < mBufferPlaneCount; i++) {
@@ -1216,18 +1245,31 @@ wl_buffer* DMABufSurfaceRGBA::CreateWlBuffer() {
   LOGDMABUF(
       "  zwp_linux_buffer_params_v1_create_immed() [%d x %d], fourcc [%x]",
       GetWidth(), GetHeight(), GetFOURCCFormat());
-  wl_buffer* buffer = zwp_linux_buffer_params_v1_create_immed(
-      params, GetWidth(), GetHeight(), GetFOURCCFormat(), 0);
-  if (!buffer) {
+
+  ConstructBufferData data = {};
+  zwp_linux_buffer_params_v1_add_listener(params, &params_listener, &data);
+  zwp_linux_buffer_params_v1_create(params, GetWidth(), GetHeight(),
+                                    GetFOURCCFormat(), 0);
+  while (!data.done) {
+    if (wl_display_dispatch_queue(waylandDisplay->GetDisplay(), dmabufQueue) ==
+        -1)
+      break;
+  }
+
+  if (!data.buffer) {
     LOGDMABUF(
-        "  zwp_linux_buffer_params_v1_create_immed(): failed to create "
+        "  zwp_linux_buffer_params_v1_create(): failed to create "
         "wl_buffer!");
   } else {
-    LOGDMABUF("  created wl_buffer [%p]", buffer);
+    wl_proxy_set_queue((wl_proxy*)data.buffer, nullptr);
+    LOGDMABUF("  created wl_buffer [%p]", data.buffer);
   }
-  zwp_linux_buffer_params_v1_destroy(params);
 
-  return buffer;
+  zwp_linux_buffer_params_v1_destroy(params);
+  wl_proxy_wrapper_destroy((wl_proxy*)dmabufWrapper);
+  wl_event_queue_destroy(dmabufQueue);
+
+  return data.buffer;
 }
 #endif
 

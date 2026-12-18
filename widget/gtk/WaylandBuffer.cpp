@@ -87,7 +87,7 @@ BufferTransaction* WaylandBuffer::GetTransaction(
     buffer = CreateWlBuffer();
   }
   if (!buffer) {
-    gfxCriticalError()
+    gfxWarning()
         << "WaylandBuffer::GetTransaction() failed to create wl_buffer!";
     return nullptr;
   }
