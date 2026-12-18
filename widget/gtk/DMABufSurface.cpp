@@ -651,6 +651,30 @@ already_AddRefed<gfx::DataSourceSurface> DMABufSurface::GetAsSourceSurface() {
 }
 
 #ifdef MOZ_WAYLAND
+struct ParamsCallbackData {
+  bool mDone = false;
+  wl_buffer* mBuffer = nullptr;
+};
+
+static void BufferCreated(void* aData,
+                          struct zwp_linux_buffer_params_v1* aParams,
+                          struct wl_buffer* aNewBuffer) {
+  ParamsCallbackData* data = static_cast<ParamsCallbackData*>(aData);
+
+  data->mBuffer = aNewBuffer;
+  data->mDone = true;
+}
+
+static void BufferCreateFailed(void* aData,
+                               struct zwp_linux_buffer_params_v1* aParams) {
+  ParamsCallbackData* data = static_cast<ParamsCallbackData*>(aData);
+
+  data->mDone = true;
+}
+
+static const struct zwp_linux_buffer_params_v1_listener ParamsListener = {
+    BufferCreated, BufferCreateFailed};
+
 wl_buffer* DMABufSurface::CreateWlBuffer() {
   nsWaylandDisplay* waylandDisplay = widget::WaylandDisplayGet();
   auto* dmabuf = waylandDisplay->GetDmabuf();
@@ -663,8 +687,14 @@ wl_buffer* DMABufSurface::CreateWlBuffer() {
   LOGDMABUF("DMABufSurface::CreateWlBuffer() UID %d type %s", mUID,
             GetSurfaceTypeName());
 
+  auto* dmabufWrapper =
+      static_cast<zwp_linux_dmabuf_v1*>(wl_proxy_create_wrapper(dmabuf));
+  auto* dmabufQueue = wl_display_create_queue(waylandDisplay->GetDisplay());
+  wl_proxy_set_queue((wl_proxy*)dmabufWrapper, dmabufQueue);
+
   struct zwp_linux_buffer_params_v1* params =
-      zwp_linux_dmabuf_v1_create_params(dmabuf);
+      zwp_linux_dmabuf_v1_create_params(dmabufWrapper);
+
   for (int i = 0; i < mBufferPlaneCount; i++) {
     zwp_linux_buffer_params_v1_add(
         params, mDmabufFds[i]->GetHandle(), i, mOffsets[i], mStrides[i],
@@ -672,21 +702,38 @@ wl_buffer* DMABufSurface::CreateWlBuffer() {
   }
 
   LOGDMABUF(
-      "  zwp_linux_buffer_params_v1_create_immed() [%d x %d], fourcc/modifier "
+      "  zwp_linux_buffer_params_v1_create() [%d x %d], fourcc/modifier "
       "[%x:%" PRIx64 "]",
       GetWidth(), GetHeight(), GetFOURCCFormat(), mBufferModifier);
-  wl_buffer* buffer = zwp_linux_buffer_params_v1_create_immed(
-      params, GetWidth(), GetHeight(), GetFOURCCFormat(), 0);
-  if (!buffer) {
-    LOGDMABUF(
-        "  zwp_linux_buffer_params_v1_create_immed(): failed to create "
-        "wl_buffer!");
-  } else {
-    LOGDMABUF("  created wl_buffer [%p]", buffer);
-  }
-  zwp_linux_buffer_params_v1_destroy(params);
 
-  return buffer;
+  ParamsCallbackData data = {};
+  zwp_linux_buffer_params_v1_add_listener(params, &ParamsListener, &data);
+  zwp_linux_buffer_params_v1_create(params, GetWidth(), GetHeight(),
+                                    GetFOURCCFormat(), 0);
+  while (!data.mDone) {
+    if (wl_display_dispatch_queue(waylandDisplay->GetDisplay(), dmabufQueue) ==
+        -1) {
+      gfxCriticalNote << "wl_display_dispatch_queue() failed";
+      break;
+    }
+  }
+
+  if (data.mBuffer) {
+    LOGDMABUF("  created wl_buffer [%p]", data.mBuffer);
+    wl_proxy_set_queue((wl_proxy*)data.mBuffer, nullptr);
+  } else if (data.mDone) {
+    gfxCriticalNote
+        << "zwp_linux_buffer_params_v1_create() failed, buffer size ["
+        << GetWidth() << " x " << GetHeight() << "], fourcc/modifier ["
+        << gfx::hexa(GetFOURCCFormat()) << ":" << gfx::hexa(mBufferModifier)
+        << "]";
+  }
+
+  zwp_linux_buffer_params_v1_destroy(params);
+  wl_proxy_wrapper_destroy((wl_proxy*)dmabufWrapper);
+  wl_event_queue_destroy(dmabufQueue);
+
+  return data.mBuffer;
 }
 #endif
 
