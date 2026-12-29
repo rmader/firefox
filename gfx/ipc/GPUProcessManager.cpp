@@ -744,6 +744,10 @@ bool GPUProcessManager::FallbackFromAcceleration(wr::WebRenderError aError,
     return gfxPlatform::FallbackFromAcceleration(
         gfx::FeatureStatus::Unavailable, "Device resets exceeded threshold",
         "FEATURE_FAILURE_WEBRENDER_EXCESSIVE_RESETS"_ns);
+  } else if (aError == wr::WebRenderError::WAYLAND_DMABUF) {
+    return gfxPlatform::FallbackFromAcceleration(
+        gfx::FeatureStatus::Unavailable, "Wayland compositor rejected dmabuf",
+        "FEATURE_FAILURE_WEBRENDER_WAYLAND_DMABUF"_ns);
   } else {
     MOZ_ASSERT_UNREACHABLE("Invalid value");
     return gfxPlatform::FallbackFromAcceleration(

@@ -189,6 +189,8 @@ class NativeLayerRootWayland final : public NativeLayerRoot {
   bool mIsFullscreen = false;
   // We're missing commit to root surface
   bool mMissingRootCommit = false;
+
+  bool mHandlingWebRenderError = false;
 };
 
 class NativeLayerWayland : public NativeLayer {
@@ -223,7 +225,7 @@ class NativeLayerWayland : public NativeLayer {
   void SetSurfaceIsFlipped(bool aIsFlipped) override;
   bool SurfaceIsFlipped() override;
 
-  void RenderLayer(double aScale);
+  bool RenderLayer(double aScale);
   // TODO
   RefPtr<GpuFence> GetGpuFence() override { return nullptr; }
 
