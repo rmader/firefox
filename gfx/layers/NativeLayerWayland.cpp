@@ -34,8 +34,10 @@
 #include "mozilla/StaticPrefs_widget.h"
 #include "mozilla/ToString.h"
 #include "mozilla/gfx/DataSurfaceHelpers.h"
+#include "mozilla/gfx/GPUProcessManager.h"
 #include "mozilla/gfx/Logging.h"
 #include "mozilla/gfx/gfxVars.h"
+#include "mozilla/layers/CompositorThread.h"
 #include "mozilla/layers/SurfacePoolWayland.h"
 #include "mozilla/webrender/RenderLinuxTextureHost.h"
 #include "mozilla/webrender/RenderThread.h"
@@ -629,7 +631,30 @@ bool NativeLayerRootWayland::CommitToScreen() {
     return false;
   }
 
-  return CommitToScreenLocked(lock);
+  if (!CommitToScreenLocked(lock)) {
+    MOZ_RELEASE_ASSERT(CompositorThreadHolder::IsInCompositorThread(),
+                       "CommitToScreen failed and recovery is not supported "
+                       "without GPU-process.");
+
+    if (mHandlingWebRenderError) {
+      return false;
+    }
+
+    gfxCriticalNoteOnce << "CommitToScreen failed";
+    NS_DispatchToMainThread(NS_NewRunnableFunction(
+        "gfx::GPUProcessManager::NotifyWebRenderError", []() -> void {
+          gfx::GPUProcessManager* gpu = gfx::GPUProcessManager::Get();
+          if (gpu) {
+            gpu->NotifyWebRenderError(wr::WebRenderError::WAYLAND_DMABUF);
+          }
+        }));
+
+    mHandlingWebRenderError = true;
+    // WebRender is going to be disabled by
+    // GPUProcessManager::NotifyWebRenderError()
+    return false;
+  }
+  return true;
 }
 
 bool NativeLayerRootWayland::CommitToScreenLocked(WaylandSurfaceLock& aLock) {
@@ -660,7 +685,9 @@ bool NativeLayerRootWayland::CommitToScreenLocked(WaylandSurfaceLock& aLock) {
   const double scale = mRootSurface->GetScale();
   mRootAllLayersRendered = true;
   for (RefPtr<NativeLayerWayland>& layer : mSublayers) {
-    layer->RenderLayer(scale);
+    if (!layer->RenderLayer(scale)) {
+      return false;
+    }
     if (layer->State()->mMutatedStackingOrder) {
       mRootMutatedStackingOrder = true;
     }
@@ -1000,7 +1027,7 @@ void NativeLayerWayland::UpdateLayerPlacementLocked(
   mSurface->SetViewPortSourceRectLocked(aProofOfLock, viewportRect);
 }
 
-void NativeLayerWayland::RenderLayer(double aScale) {
+bool NativeLayerWayland::RenderLayer(double aScale) {
   WaylandSurfaceLock lock(mSurface);
 
   LOG("NativeLayerWayland::RenderLayer()");
@@ -1013,7 +1040,7 @@ void NativeLayerWayland::RenderLayer(double aScale) {
   // Don't operate over hidden layers
   if (!mState.mIsVisible) {
     LOG("NativeLayerWayland::RenderLayer() quit, not visible");
-    return;
+    return true;
   }
 
   // Return if front buffer didn't changed (or changed area is empty)
@@ -1023,17 +1050,21 @@ void NativeLayerWayland::RenderLayer(double aScale) {
         "IsFrontBufferChanged [%d] "
         "mState.mMutatedVisibility [%d] rendered [%d]",
         IsFrontBufferChanged(), mState.mMutatedVisibility, mState.mIsRendered);
-    return;
+    return true;
   }
 
   if (!HasFrontBuffer()) {
     LOG("NativeLayerWayland::RenderLayer() - missing front buffer!");
-    return;
+    return true;
   }
 
-  mState.mIsRendered = mState.mRenderedLastCycle =
-      CommitFrontBufferToScreenLocked(lock);
+  if (!CommitFrontBufferToScreenLocked(lock)) {
+    LOG("NativeLayerWayland::RenderLayer() - committing to screen failed!");
+    return false;
+  }
 
+  mState.mIsRendered = true;
+  mState.mRenderedLastCycle = true;
   mState.mMutatedFrontBuffer = false;
   mState.mMutatedVisibility = false;
 
@@ -1042,6 +1073,7 @@ void NativeLayerWayland::RenderLayer(double aScale) {
   }
 
   LOG("NativeLayerWayland::RenderLayer(): rendered [%d]", mState.mIsRendered);
+  return true;
 }
 
 bool NativeLayerWayland::Map(WaylandSurfaceLock& aParentWaylandSurfaceLock) {
@@ -1303,9 +1335,9 @@ bool NativeLayerWaylandRender::CommitFrontBufferToScreenLocked(
                                      mSurfaceHandler.DirtyRegion());
   }
 
-  bool success = mSurfaceHandler.CommitFrontBufferToScreenLocked(&aProofOfLock);
-  mSurface->AttachLocked(aProofOfLock, mSurfaceHandler.FrontBuffer());
-  return success;
+  mSurfaceHandler.CommitFrontBufferToScreenLocked(&aProofOfLock);
+  return mSurface->AttachLocked(aProofOfLock, mSurfaceHandler.FrontBuffer()) !=
+         nullptr;
 }
 
 void NativeLayerWaylandRender::NotifySurfaceReady() {
@@ -1623,8 +1655,7 @@ bool NativeLayerWaylandPresentation::CommitFrontBufferToScreenLocked(
     surface->FenceWait(mRootLayer->gl());
   }
   mSurface->InvalidateLocked(aProofOfLock);
-  mSurface->AttachLocked(aProofOfLock, mFrontBuffer);
-  return true;
+  return mSurface->AttachLocked(aProofOfLock, mFrontBuffer) != nullptr;
 }
 
 NativeLayerWaylandPresentation::~NativeLayerWaylandPresentation() {
